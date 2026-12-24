@@ -1,0 +1,3083 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="简记账" />
+<meta name="theme-color" content="#f8fafc" id="meta-theme-color" />
+<title>LiteLedger</title>
+<!--
+==============================================================================
+简记账 (LiteLedger) — 单文件离线个人记账应用
+==============================================================================
+架构模块索引:
+1. APP_CONFIG      应用常量、数据库版本、默认分类/账户、配色与图标预设
+2. IDB_STORE       IndexedDB 封装、Schema 版本升级钩子、索引查询与批量事务
+3. DOMAIN_MODELS   数据模型工厂、校验规则、默认种子数据、金额精确计算辅助
+4. CALC_ENGINE     账户实时余额、总资产、周期统计、分类汇总、月度趋势计算
+5. SYNC_SERVICE    全量/按年 JSON 导出、合并/覆盖导入、UTF-8 BOM CSV 导出、演示数据
+6. CHART_RENDERER  零依赖纯 SVG 环形图与月度收支趋势柱折组合图
+7. UI_STATE        全局视图状态、筛选条件、分页游标、编辑/弹窗上下文
+8. UI_RENDER       各页面视图渲染（总览/账单/账户/分类/分析/备份与设置）及弹窗
+9. EVENT_HANDLERS  事件委托、表单提交、快捷键、主题切换与初始化引导
+扩展指南 (Future Extension Guide):
+- 新增字段 (例如为账单添加 tag 或 currency):
+1) 在 APP_CONFIG.DB_VERSION 中版本号 +1。
+2) 在 IDB_STORE.MIGRATIONS 中新增对应版本的迁移函数（使用 cursor 为旧记录填默认值或建新索引）。
+3) 在 DOMAIN_MODELS.createTransaction / normalizeTransaction 中加入字段与默认值。
+4) 在 UI_RENDER 的表单与列表模板、SYNC_SERVICE 的 CSV 列中加入展示与编辑。
+- 新增页面 (例如“预算管理”或“周期账单”):
+1) 在左侧栏 #desktop-nav 和移动端底部栏/更多菜单添加 data-view="xxx"。
+2) 在 UI_RENDER.renderPage() 的 switch 中注册新渲染函数。
+3) 如需新表，在 IDB_STORE.MIGRATIONS 中 createObjectStore。
+- 接入云同步 (WebDAV / GitHub Gist / Cloudflare Worker):
+1) 复用 SYNC_SERVICE.buildBackupPayload() 获取标准 JSON 对象。
+2) 在 SYNC_SERVICE 中新增 uploadRemote() / downloadRemote()，将凭据仅保存在 meta 表或内存中。
+3) 下载后直接调用 SYNC_SERVICE.importBackup(data, 'merge') 实现按 ID 幂等合并。
+==============================================================================
+-->
+<style>:root{--bg:#f4f6f9;--bg-elevated:#ffffff;--bg-subtle:#eef2f6;--bg-hover:#f1f5f9;--text:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--border:#e2e8f0;--border-strong:#cbd5e1;--primary:#2563eb;--primary-hover:#1d4ed8;--primary-soft:rgba(37,99,235,0.1);--expense:#e11d48;--expense-soft:rgba(225,29,72,0.1);--income:#059669;--income-soft:rgba(5,150,105,0.1);--transfer:#2563eb;--transfer-soft:rgba(37,99,235,0.1);--adjust:#d97706;--adjust-soft:rgba(217,119,6,0.12);--danger:#dc2626;--danger-soft:rgba(220,38,38,0.1);--shadow-xs:0 1px 2px rgba(15,23,42,0.04);--shadow-sm:0 2px 8px rgba(15,23,42,0.06);--shadow-md:0 12px 28px rgba(15,23,42,0.12);--radius-sm:8px;--radius-md:12px;--radius-lg:16px;--sidebar-w:228px;--topbar-h:60px;--bottomnav-h:64px;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif;}[data-theme="dark"]{--bg:#0b1120;--bg-elevated:#131c31;--bg-subtle:#1e293b;--bg-hover:#1a253b;--text:#f1f5f9;--text-secondary:#cbd5e1;--text-muted:#94a3b8;--border:#24324b;--border-strong:#334155;--primary:#3b82f6;--primary-hover:#60a5fa;--primary-soft:rgba(59,130,246,0.18);--expense:#fb7185;--expense-soft:rgba(251,113,133,0.16);--income:#34d399;--income-soft:rgba(52,211,153,0.16);--transfer:#60a5fa;--transfer-soft:rgba(96,165,250,0.16);--adjust:#fbbf24;--adjust-soft:rgba(251,191,36,0.16);--danger:#f87171;--danger-soft:rgba(248,113,113,0.16);--shadow-xs:0 1px 2px rgba(0,0,0,0.25);--shadow-sm:0 4px 12px rgba(0,0,0,0.3);--shadow-md:0 14px 36px rgba(0,0,0,0.45);}*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:0;height:100%;font-family:var(--font);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;line-height:1.45;overflow-x:hidden;}button,input,select,textarea{font-family:inherit;font-size:14px;color:inherit;}button{cursor:pointer;border:none;background:transparent;}button:disabled{opacity:0.5;cursor:not-allowed;}.num{font-variant-numeric:tabular-nums;}.truncate{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.muted{color:var(--text-muted);}.text-sm{font-size:12.5px;}.text-xs{font-size:11.5px;}.text-expense{color:var(--expense);}.text-income{color:var(--income);}.text-transfer{color:var(--transfer);}.text-adjust{color:var(--adjust);}.app-shell{display:flex;min-height:100vh;}.sidebar{width:var(--sidebar-w);background:var(--bg-elevated);border-right:1px solid var(--border);display:flex;flex-direction:column;position:fixed;top:0;left:0;bottom:0;z-index:30;padding:18px 12px;}.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 18px;font-weight:700;font-size:17px;letter-spacing:-0.01em;}.brand-icon{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#2563eb,#3b82f6);display:grid;place-items:center;color:#fff;box-shadow:0 4px 10px rgba(37,99,235,0.3);flex-shrink:0;}.brand-sub{font-size:11px;font-weight:500;color:var(--text-muted);display:block;margin-top:-1px;}.sidebar-cta{width:100%;margin-bottom:14px;justify-content:center;}.nav-list{display:flex;flex-direction:column;gap:4px;flex:1;}.nav-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--radius-sm);color:var(--text-secondary);font-weight:500;transition:background 0.15s,color 0.15s;text-align:left;width:100%;}.nav-item:hover{background:var(--bg-hover);color:var(--text);}.nav-item.active{background:var(--primary-soft);color:var(--primary);font-weight:600;}.nav-item svg{width:18px;height:18px;flex-shrink:0;}.sidebar-footer{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:6px;}.main-area{flex:1;margin-left:var(--sidebar-w);display:flex;flex-direction:column;min-width:0;}.topbar{position:sticky;top:0;z-index:20;height:var(--topbar-h);background:rgba(255,255,255,0.85);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 24px;gap:12px;}[data-theme="dark"] .topbar{background:rgba(19,28,49,0.85);}.topbar-left{display:flex;align-items:center;gap:10px;min-width:0;}.topbar-title{font-size:18px;font-weight:700;margin:0;white-space:nowrap;}.topbar-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;}.content{padding:20px 24px 40px;max-width:1180px;width:100%;margin:0 auto;}.bottom-nav{display:none;position:fixed;bottom:0;left:0;right:0;height:calc(var(--bottomnav-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);background:var(--bg-elevated);border-top:1px solid var(--border);z-index:35;align-items:center;justify-content:space-around;}.bnav-item{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:500;color:var(--text-muted);padding:6px 10px;min-width:56px;border-radius:10px;}.bnav-item svg{width:20px;height:20px;}.bnav-item.active{color:var(--primary);font-weight:600;}.fab{display:none;position:fixed;right:18px;bottom:calc(var(--bottomnav-h) + env(safe-area-inset-bottom) + 16px);width:54px;height:54px;border-radius:50%;background:var(--primary);color:#fff;box-shadow:0 8px 20px rgba(37,99,235,0.38);align-items:center;justify-content:center;z-index:36;transition:transform 0.15s;}.fab:active{transform:scale(0.94);}.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border-radius:var(--radius-sm);font-weight:600;font-size:13.5px;transition:background 0.15s,border-color 0.15s,transform 0.1s;white-space:nowrap;}.btn:active{transform:scale(0.98);}.btn-sm{padding:6px 10px;font-size:12.5px;}.btn-xs{padding:4px 8px;font-size:12px;}.btn-primary{background:var(--primary);color:#fff;}.btn-primary:hover{background:var(--primary-hover);}.btn-secondary{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);}.btn-secondary:hover{background:var(--bg-hover);border-color:var(--border-strong);}.btn-ghost{color:var(--text-secondary);}.btn-ghost:hover{background:var(--bg-hover);color:var(--text);}.btn-danger{background:var(--danger-soft);color:var(--danger);}.btn-danger:hover{background:var(--danger);color:#fff;}.btn-adjust{background:var(--adjust-soft);color:var(--adjust);}.btn-adjust:hover{opacity:0.9;}.icon-btn{width:34px;height:34px;border-radius:var(--radius-sm);display:inline-flex;align-items:center;justify-content:center;color:var(--text-secondary);border:1px solid transparent;}.icon-btn:hover{background:var(--bg-hover);color:var(--text);}.input,.select,.textarea{width:100%;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 11px;outline:none;transition:border-color 0.15s,box-shadow 0.15s;}.input:focus,.select:focus,.textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft);}.textarea{resize:vertical;min-height:64px;}.card{background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-lg);padding:18px;box-shadow:var(--shadow-xs);}.card-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap;}.card-title{font-size:15px;font-weight:700;margin:0;}.kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px;}.kpi-card{background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-lg);padding:16px 18px;box-shadow:var(--shadow-xs);display:flex;flex-direction:column;gap:6px;min-width:0;}.kpi-label{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:500;color:var(--text-muted);}.kpi-dot{width:8px;height:8px;border-radius:50%;}.kpi-value{font-size:22px;font-weight:700;letter-spacing:-0.02em;}.kpi-sub{font-size:11.5px;color:var(--text-muted);}.two-col{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin-bottom:18px;}.equal-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px;}.account-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;}.cat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:12px;}.segmented{display:inline-flex;background:var(--bg-subtle);border-radius:var(--radius-sm);padding:3px;gap:2px;flex-wrap:wrap;}.seg-btn{padding:5px 11px;border-radius:6px;font-size:12.5px;font-weight:600;color:var(--text-secondary);transition:background 0.15s,color 0.15s;}.seg-btn.active{background:var(--bg-elevated);color:var(--text);box-shadow:var(--shadow-xs);}.seg-btn.active.type-expense{color:var(--expense);}.seg-btn.active.type-income{color:var(--income);}.seg-btn.active.type-transfer{color:var(--transfer);}.seg-btn.active.type-adjust{color:var(--adjust);}.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap;}.badge-expense{background:var(--expense-soft);color:var(--expense);}.badge-income{background:var(--income-soft);color:var(--income);}.badge-transfer{background:var(--transfer-soft);color:var(--transfer);}.badge-adjust{background:var(--adjust-soft);color:var(--adjust);}.badge-neutral{background:var(--bg-subtle);color:var(--text-secondary);}.chip-row{display:flex;flex-wrap:wrap;gap:6px;}.chip{padding:4px 10px;border-radius:999px;font-size:12px;background:var(--bg-subtle);color:var(--text-secondary);border:1px solid transparent;transition:all 0.15s;}.chip:hover{border-color:var(--border-strong);color:var(--text);}.chip.active{background:var(--primary-soft);color:var(--primary);border-color:rgba(37,99,235,0.25);font-weight:600;}.budget-bar{height:8px;border-radius:999px;background:var(--bg-subtle);overflow:hidden;margin-top:8px;}.budget-fill{height:100%;border-radius:999px;background:var(--primary);transition:width 0.3s ease;}.budget-fill.warn{background:var(--adjust);}.budget-fill.over{background:var(--expense);}.filter-bar{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:10px;margin-top:12px;}.date-range-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;}.date-range-row .input{width:auto;min-width:138px;padding:6px 9px;font-size:13px;}.tx-day-group{margin-bottom:14px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-elevated);overflow:hidden;}.tx-day-header{display:flex;align-items:center;justify-content:space-between;padding:9px 14px;background:var(--bg-subtle);font-size:12.5px;gap:8px;flex-wrap:wrap;}.tx-day-date{font-weight:700;color:var(--text);}.tx-day-sums{display:flex;gap:12px;font-weight:600;}.tx-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--border);cursor:pointer;transition:background 0.12s;}.tx-row:hover{background:var(--bg-hover);}.tx-icon{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:18px;flex-shrink:0;}.tx-main{flex:1;min-width:0;}.tx-title-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}.tx-title{font-weight:600;font-size:14px;}.tx-meta{font-size:12px;color:var(--text-muted);margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;}.tx-amount{font-weight:700;font-size:15px;text-align:right;white-space:nowrap;flex-shrink:0;}.tx-actions{display:flex;gap:4px;opacity:0;transition:opacity 0.15s;}.tx-row:hover .tx-actions{opacity:1;}.account-card{background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-lg);padding:16px;display:flex;flex-direction:column;gap:12px;position:relative;overflow:hidden;}.account-card.archived{opacity:0.65;}.account-accent{position:absolute;top:0;left:0;right:0;height:4px;}.account-top{display:flex;align-items:center;gap:10px;}.account-icon{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:20px;color:#fff;flex-shrink:0;}.account-balance{font-size:23px;font-weight:700;letter-spacing:-0.02em;}.account-footer{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:10px;}.cat-card{background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-md);padding:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;}.cat-info{display:flex;align-items:center;gap:10px;min-width:0;}.cat-icon{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:17px;flex-shrink:0;}.chart-wrap{position:relative;width:100%;}.donut-layout{display:grid;grid-template-columns:200px 1fr;gap:18px;align-items:center;}.donut-box{position:relative;width:200px;height:200px;margin:0 auto;}.donut-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center;padding:0 22px;}.rank-list{display:flex;flex-direction:column;gap:10px;max-height:280px;overflow-y:auto;padding-right:4px;}.rank-item{display:flex;flex-direction:column;gap:4px;}.rank-row{display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:8px;}.rank-name{display:flex;align-items:center;gap:6px;min-width:0;}.rank-bar-bg{height:6px;border-radius:999px;background:var(--bg-subtle);overflow:hidden;}.rank-bar-fill{height:100%;border-radius:999px;}.svg-tooltip{position:fixed;z-index:90;background:var(--text);color:var(--bg-elevated);font-size:12px;padding:7px 10px;border-radius:8px;box-shadow:var(--shadow-md);pointer-events:none;opacity:0;transition:opacity 0.1s;max-width:240px;white-space:nowrap;}.svg-tooltip.show{opacity:1;}.empty-state{text-align:center;padding:36px 20px;color:var(--text-muted);}.empty-icon{font-size:38px;margin-bottom:8px;opacity:0.85;}.empty-title{font-size:15px;font-weight:600;color:var(--text);margin-bottom:4px;}.empty-actions{display:flex;justify-content:center;gap:10px;margin-top:14px;flex-wrap:wrap;}.banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:var(--radius-md);font-size:13px;margin-bottom:16px;flex-wrap:wrap;}.banner-warn{background:var(--adjust-soft);color:var(--adjust);border:1px solid rgba(217,119,6,0.25);}.banner-info{background:var(--primary-soft);color:var(--primary);border:1px solid rgba(37,99,235,0.2);}.modal-backdrop{position:fixed;inset:0;background:rgba(15,23,42,0.5);backdrop-filter:blur(2px);z-index:60;display:none;align-items:center;justify-content:center;padding:16px;}.modal-backdrop.open{display:flex;}.modal{background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-md);width:100%;max-width:480px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;animation:modalIn 0.16s ease-out;}@keyframes modalIn{from{opacity:0;transform:translateY(10px) scale(0.98);}to{opacity:1;transform:translateY(0) scale(1);}}.modal-header{padding:15px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;}.modal-title{font-size:16px;font-weight:700;margin:0;}.modal-body{padding:16px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:13px;}.modal-footer{padding:12px 18px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:flex-end;gap:8px;}.form-field{display:flex;flex-direction:column;gap:5px;}.form-label{font-size:12.5px;font-weight:600;color:var(--text-secondary);}.form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}.amount-input-wrap{display:flex;align-items:center;background:var(--bg-subtle);border:1px solid var(--border);border-radius:var(--radius-md);padding:6px 12px;gap:6px;}.amount-input-wrap:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft);}.amount-prefix{font-size:20px;font-weight:700;color:var(--text-muted);}.amount-input{border:none;background:transparent;width:100%;font-size:24px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;}.picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:6px;max-height:156px;overflow-y:auto;padding:2px;}.picker-item{display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 4px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-elevated);font-size:11.5px;transition:all 0.12s;}.picker-item:hover{background:var(--bg-hover);}.picker-item.active{border-color:var(--primary);background:var(--primary-soft);color:var(--primary);font-weight:600;}.color-row{display:flex;flex-wrap:wrap;gap:8px;}.color-dot{width:24px;height:24px;border-radius:50%;cursor:pointer;border:2px solid transparent;transition:transform 0.12s;}.color-dot.active{transform:scale(1.15);border-color:var(--text);}.emoji-row{display:flex;flex-wrap:wrap;gap:6px;}.emoji-btn{width:34px;height:34px;border-radius:8px;font-size:18px;border:1px solid var(--border);background:var(--bg-elevated);display:grid;place-items:center;}.emoji-btn.active{border-color:var(--primary);background:var(--primary-soft);}.preview-box{background:var(--bg-subtle);border-radius:var(--radius-sm);padding:11px 13px;font-size:13px;display:flex;flex-direction:column;gap:4px;}.preview-line{display:flex;justify-content:space-between;align-items:center;}.toast-container{position:fixed;top:18px;right:18px;z-index:100;display:flex;flex-direction:column;gap:8px;pointer-events:none;}.toast{background:var(--text);color:var(--bg-elevated);padding:10px 14px;border-radius:10px;font-size:13px;font-weight:500;box-shadow:var(--shadow-md);animation:toastIn 0.18s ease-out;pointer-events:auto;}.toast.error{background:var(--danger);color:#fff;}.toast.success{background:#059669;color:#fff;}@keyframes toastIn{from{opacity:0;transform:translateY(-8px);}to{opacity:1;transform:translateY(0);}}.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;}.stat-item{background:var(--bg-subtle);border-radius:var(--radius-md);padding:12px 14px;}.stat-item-label{font-size:12px;color:var(--text-muted);}.stat-item-val{font-size:18px;font-weight:700;margin-top:3px;}@media (max-width:1024px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.two-col,.equal-col{grid-template-columns:1fr;}.filter-bar{grid-template-columns:1fr 1fr;}}@media (max-width:768px){.sidebar{display:none;}.main-area{margin-left:0;}.topbar{padding:0 14px;height:54px;}.topbar-title{font-size:16.5px;}.desktop-only{display:none !important;}.content{padding:14px 12px calc(var(--bottomnav-h) + env(safe-area-inset-bottom) + 84px);}.bottom-nav{display:flex;}.fab{display:flex;}.kpi-grid{gap:10px;}.kpi-card{padding:12px 13px;}.kpi-value{font-size:18px;}.donut-layout{grid-template-columns:1fr;}.filter-bar{grid-template-columns:1fr;}.tx-actions{opacity:1;}.modal{max-height:94vh;}.toast-container{left:14px;right:14px;top:12px;align-items:center;}}</style>
+</head>
+<body style="margin:0;background:#f4f6f9;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;">
+<div class="app-shell">
+<!-- Desktop Left Sidebar -->
+<aside class="sidebar">
+<div class="brand">
+<div class="brand-icon" aria-hidden="true">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+<path d="M5 7h14M5 12h14M5 17h9"></path>
+<circle cx="18" cy="17" r="1.5" fill="currentColor"></circle>
+</svg>
+</div>
+<div>
+简记账
+<span class="brand-sub">本地 IndexedDB</span>
+</div>
+</div>
+<button class="btn btn-primary sidebar-cta" id="btn-sidebar-add">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+记一笔
+</button>
+<nav class="nav-list" id="desktop-nav">
+<button class="nav-item active" data-view="overview">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+总览
+</button>
+<button class="nav-item" data-view="transactions">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+账单明细
+</button>
+<button class="nav-item" data-view="accounts">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+账户管理
+</button>
+<button class="nav-item" data-view="categories">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>
+分类管理
+</button>
+<button class="nav-item" data-view="analytics">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+统计分析
+</button>
+<button class="nav-item" data-view="settings">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+备份与设置
+</button>
+</nav>
+<div class="sidebar-footer">
+<button class="nav-item" id="btn-sidebar-theme">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+<span id="theme-label-sidebar">深色模式</span>
+</button>
+<div class="text-xs muted" style="padding: 4px 12px;">离线可用 · 数据存于本机</div>
+</div>
+</aside>
+<!-- Main Area -->
+<div class="main-area">
+<header class="topbar">
+<div class="topbar-left">
+<h1 class="topbar-title" id="topbar-title">总览</h1>
+</div>
+<div class="topbar-actions">
+<button class="btn btn-secondary btn-sm desktop-only" id="btn-topbar-backup">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+快速备份
+</button>
+<button class="icon-btn" id="btn-topbar-theme" title="切换明暗主题" aria-label="切换明暗主题">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+</button>
+<button class="btn btn-primary btn-sm desktop-only" id="btn-topbar-add">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+记一笔
+</button>
+</div>
+</header>
+<main class="content" id="app-content">
+<div class="empty-state">
+<div class="empty-icon">⏳</div>
+<div class="empty-title">正在初始化本地数据库...</div>
+</div>
+</main>
+</div>
+<!-- Mobile Bottom Nav -->
+<nav class="bottom-nav" id="mobile-nav">
+<button class="bnav-item active" data-view="overview">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+总览
+</button>
+<button class="bnav-item" data-view="transactions">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+账单
+</button>
+<button class="bnav-item" data-view="accounts">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+账户
+</button>
+<button class="bnav-item" data-view="analytics">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+分析
+</button>
+<button class="bnav-item" data-view="settings">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+更多
+</button>
+</nav>
+<!-- Mobile FAB -->
+<button class="fab" id="btn-fab-add" aria-label="记一笔">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+</button>
+</div>
+<!-- Generic Modal -->
+<div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true">
+<div class="modal" id="modal-box">
+<div class="modal-header">
+<h2 class="modal-title" id="modal-title">标题</h2>
+<button class="icon-btn" id="modal-close" aria-label="关闭">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+</button>
+</div>
+<div class="modal-body" id="modal-body"></div>
+<div class="modal-footer" id="modal-footer"></div>
+</div>
+</div>
+<!-- Floating Tooltip for Charts -->
+<div class="svg-tooltip" id="svg-tooltip"></div>
+<!-- Toasts -->
+<div class="toast-container" id="toast-container"></div>
+<script>
+'use strict';
+// 全局错误兜底：任何未捕获异常都会直接显示在页面上，杜绝静默白屏
+(function setupGlobalErrorTrap() {
+function showFatal(msg) {
+try {
+var box = document.getElementById('app-content') || document.body;
+if (!box) return;
+var banner = document.createElement('div');
+banner.style.cssText = 'margin:16px;padding:14px 16px;border-radius:12px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;font-size:13px;line-height:1.5;word-break:break-word;';
+banner.textContent = '页面运行提示：' + msg;
+box.prepend(banner);
+} catch (e) {}
+}
+window.addEventListener('error', function (ev) {
+if (ev && ev.message) showFatal(ev.message + (ev.lineno ? ' (L' + ev.lineno + ')' : ''));
+});
+window.addEventListener('unhandledrejection', function (ev) {
+var r = ev && ev.reason;
+showFatal(r && r.message ? r.message : String(r || 'Promise error'));
+});
+})();
+/* ==========================================================================
+* 1. APP_CONFIG — 常量、数据库版本、预设图标/配色、默认种子数据
+* ========================================================================== */
+const APP_CONFIG = {
+APP_NAME: '简记账 (LiteLedger)',
+DB_NAME: 'LiteLedgerDB',
+DB_VERSION: 1, // 未来升级 Schema 时递增此版本号，并在 IDB_STORE.MIGRATIONS 注册迁移函数
+SCHEMA_VERSION: 1,
+PAGE_SIZE: 50,
+BACKUP_REMIND_DAYS: 30,
+COLORS: [
+'#2563eb', '#059669', '#e11d48', '#d97706', '#7c3aed',
+'#0891b2', '#ea580c', '#db2777', '#4f46e5', '#475569',
+'#16a34a', '#dc2626'
+],
+ACCOUNT_ICONS: ['🏦', '💳', '💙', '💚', '💵', '👛', '📈', '🪙', '🧧', '🏠'],
+CATEGORY_ICONS: [
+'🍜', '☕', '🛒', '🛍️', '🚇', '🚗', '🏠', '💡', '📱', '🎮',
+'🎬', '🏥', '📚', '🎁', '👶', '✈️', '🐾', '💄', '🏋️', '📦',
+'💼', '💰', '🏆', '📊', '🧾', '🎉', '🔧', '📌'
+],
+DEFAULT_REMARK_TEMPLATES: ['早餐', '午餐', '晚餐', '超市采购', '地铁通勤', '房租水电', '咖啡奶茶', '工资到账'],
+DEFAULT_ACCOUNTS: [
+{ id: 'acc_cmb', name: '招商银行', initialBalance: 0, icon: '🏦', color: '#e11d48', note: '工资与日常储蓄卡', archived: false },
+{ id: 'acc_alipay', name: '支付宝', initialBalance: 0, icon: '💙', color: '#2563eb', note: '余额宝 / 日常支付', archived: false },
+{ id: 'acc_wechat', name: '微信', initialBalance: 0, icon: '💚', color: '#059669', note: '微信零钱', archived: false },
+{ id: 'acc_cash', name: '现金', initialBalance: 0, icon: '💵', color: '#d97706', note: '钱包现金', archived: false }
+],
+DEFAULT_CATEGORIES: [
+// 支出分类
+{ id: 'cat_food', name: '餐饮', icon: '🍜', color: '#ea580c', type: 'expense' },
+{ id: 'cat_transport', name: '交通', icon: '🚇', color: '#2563eb', type: 'expense' },
+{ id: 'cat_shopping', name: '购物', icon: '🛍️', color: '#db2777', type: 'expense' },
+{ id: 'cat_daily', name: '日用', icon: '🛒', color: '#0891b2', type: 'expense' },
+{ id: 'cat_housing', name: '居住', icon: '🏠', color: '#7c3aed', type: 'expense' },
+{ id: 'cat_fun', name: '娱乐', icon: '🎬', color: '#d97706', type: 'expense' },
+{ id: 'cat_medical', name: '医疗', icon: '🏥', color: '#dc2626', type: 'expense' },
+{ id: 'cat_edu', name: '教育', icon: '📚', color: '#4f46e5', type: 'expense' },
+{ id: 'cat_telecom', name: '通讯', icon: '📱', color: '#0d9488', type: 'expense' },
+{ id: 'cat_baby', name: '育儿', icon: '👶', color: '#f59e0b', type: 'expense' },
+{ id: 'cat_social', name: '人情', icon: '🎁', color: '#e11d48', type: 'expense' },
+{ id: 'cat_exp_other', name: '其他支出', icon: '📦', color: '#64748b', type: 'expense' },
+// 收入分类
+{ id: 'cat_salary', name: '工资', icon: '💼', color: '#059669', type: 'income' },
+{ id: 'cat_bonus', name: '奖金', icon: '🏆', color: '#d97706', type: 'income' },
+{ id: 'cat_invest', name: '理财', icon: '📈', color: '#2563eb', type: 'income' },
+{ id: 'cat_parttime', name: '兼职', icon: '💰', color: '#7c3aed', type: 'income' },
+{ id: 'cat_reimburse', name: '报销', icon: '🧾', color: '#0891b2', type: 'income' },
+{ id: 'cat_gift_in', name: '礼金', icon: '🧧', color: '#e11d48', type: 'income' },
+{ id: 'cat_inc_other', name: '其他收入', icon: '📌', color: '#64748b', type: 'income' }
+],
+VIEW_TITLES: {
+overview: '总览',
+transactions: '账单明细',
+accounts: '账户管理',
+categories: '分类管理',
+analytics: '统计分析',
+settings: '备份与设置'
+}
+};
+/* ==========================================================================
+* 2. IDB_STORE — IndexedDB 持久化层与 Schema 升级迁移钩子
+* ========================================================================== */
+const IDB_STORE = (() => {
+let db = null;
+let useMemory = false;
+let fallbackReason = '';
+const mem = {
+accounts: new Map(),
+categories: new Map(),
+transactions: new Map(),
+meta: new Map()
+};
+const clone = (obj) => {
+if (obj == null) return obj;
+try { return JSON.parse(JSON.stringify(obj)); } catch (e) { return Object.assign({}, obj); }
+};
+function activateMemoryFallback(reason) {
+if (!useMemory) {
+useMemory = true;
+fallbackReason = reason || 'unavailable';
+try { console.warn('[LiteLedger] Falling back to in-memory store:', fallbackReason); } catch (e) {}
+}
+return null;
+}
+function isMemoryMode() {
+return useMemory;
+}
+function getFallbackReason() {
+return fallbackReason;
+}
+/**
+* 版本迁移表：未来升级 DB_VERSION 时在此追加对应版本号的迁移逻辑。
+*/
+const MIGRATIONS = {
+1: (database) => {
+if (!database.objectStoreNames.contains('accounts')) {
+const s = database.createObjectStore('accounts', { keyPath: 'id' });
+s.createIndex('by_archived', 'archived', { unique: false });
+}
+if (!database.objectStoreNames.contains('categories')) {
+const s = database.createObjectStore('categories', { keyPath: 'id' });
+s.createIndex('by_type', 'type', { unique: false });
+}
+if (!database.objectStoreNames.contains('transactions')) {
+const s = database.createObjectStore('transactions', { keyPath: 'id' });
+s.createIndex('by_date', 'date', { unique: false });
+s.createIndex('by_type', 'type', { unique: false });
+s.createIndex('by_account', 'accountId', { unique: false });
+s.createIndex('by_toAccount', 'toAccountId', { unique: false });
+s.createIndex('by_category', 'categoryId', { unique: false });
+s.createIndex('by_createdAt', 'createdAt', { unique: false });
+s.createIndex('by_date_time', ['date', 'time'], { unique: false });
+}
+if (!database.objectStoreNames.contains('meta')) {
+database.createObjectStore('meta', { keyPath: 'key' });
+}
+}
+};
+function open() {
+if (useMemory) return Promise.resolve(null);
+if (db) return Promise.resolve(db);
+return new Promise((resolve) => {
+let settled = false;
+const finishMemory = (reason) => {
+if (settled) return;
+settled = true;
+activateMemoryFallback(reason);
+resolve(null);
+};
+if (typeof window === 'undefined' || !('indexedDB' in window) || !window.indexedDB) {
+finishMemory('浏览器未提供 IndexedDB');
+return;
+}
+// 若沙盒 iframe 挂起 indexedDB.open，1200ms 后自动降级到内存存储避免白屏
+const timer = setTimeout(() => finishMemory('IndexedDB 响应超时（可能受预览环境限制）'), 1200);
+let req;
+try {
+req = window.indexedDB.open(APP_CONFIG.DB_NAME, APP_CONFIG.DB_VERSION);
+} catch (err) {
+clearTimeout(timer);
+finishMemory(err && err.message ? err.message : 'SecurityError');
+return;
+}
+req.onupgradeneeded = (event) => {
+try {
+const database = event.target.result;
+const tx = event.target.transaction;
+const oldVersion = event.oldVersion || 0;
+for (let v = oldVersion + 1; v <= APP_CONFIG.DB_VERSION; v++) {
+if (typeof MIGRATIONS[v] === 'function') {
+MIGRATIONS[v](database, tx);
+}
+}
+} catch (err) {
+clearTimeout(timer);
+finishMemory(err && err.message ? err.message : 'upgrade error');
+}
+};
+req.onsuccess = (event) => {
+clearTimeout(timer);
+if (settled) return;
+settled = true;
+db = event.target.result;
+db.onversionchange = () => {
+db.close();
+db = null;
+};
+resolve(db);
+};
+req.onerror = () => {
+clearTimeout(timer);
+finishMemory(req.error && req.error.message ? req.error.message : '打开 IndexedDB 失败');
+};
+req.onblocked = () => {
+clearTimeout(timer);
+finishMemory('IndexedDB 被其他标签页阻塞');
+};
+});
+}
+function reqToPromise(req) {
+return new Promise((resolve, reject) => {
+req.onsuccess = () => resolve(req.result);
+req.onerror = () => reject(req.error);
+});
+}
+const keyField = (storeName) => storeName === 'meta' ? 'key' : 'id';
+async function getAll(storeName) {
+const database = await open();
+if (useMemory || !database) return Array.from(mem[storeName].values()).map(clone);
+const tx = database.transaction(storeName, 'readonly');
+return reqToPromise(tx.objectStore(storeName).getAll());
+}
+async function get(storeName, key) {
+const database = await open();
+if (useMemory || !database) return mem[storeName].has(key) ? clone(mem[storeName].get(key)) : undefined;
+const tx = database.transaction(storeName, 'readonly');
+return reqToPromise(tx.objectStore(storeName).get(key));
+}
+async function put(storeName, record) {
+const database = await open();
+if (useMemory || !database) {
+mem[storeName].set(record[keyField(storeName)], clone(record));
+return record;
+}
+return new Promise((resolve, reject) => {
+const tx = database.transaction(storeName, 'readwrite');
+tx.objectStore(storeName).put(record);
+tx.oncomplete = () => resolve(record);
+tx.onerror = () => reject(tx.error);
+});
+}
+async function remove(storeName, key) {
+const database = await open();
+if (useMemory || !database) {
+mem[storeName].delete(key);
+return;
+}
+return new Promise((resolve, reject) => {
+const tx = database.transaction(storeName, 'readwrite');
+tx.objectStore(storeName).delete(key);
+tx.oncomplete = () => resolve();
+tx.onerror = () => reject(tx.error);
+});
+}
+async function bulkPut(storeName, records) {
+if (!records || !records.length) return;
+const database = await open();
+if (useMemory || !database) {
+const kf = keyField(storeName);
+for (const rec of records) mem[storeName].set(rec[kf], clone(rec));
+return;
+}
+return new Promise((resolve, reject) => {
+const tx = database.transaction(storeName, 'readwrite');
+const store = tx.objectStore(storeName);
+for (const rec of records) store.put(rec);
+tx.oncomplete = () => resolve();
+tx.onerror = () => reject(tx.error);
+});
+}
+async function clearStore(storeName) {
+const database = await open();
+if (useMemory || !database) {
+mem[storeName].clear();
+return;
+}
+return new Promise((resolve, reject) => {
+const tx = database.transaction(storeName, 'readwrite');
+tx.objectStore(storeName).clear();
+tx.oncomplete = () => resolve();
+tx.onerror = () => reject(tx.error);
+});
+}
+async function replaceAllData({ accounts, categories, transactions, meta }) {
+const database = await open();
+if (useMemory || !database) {
+mem.accounts.clear();
+mem.categories.clear();
+mem.transactions.clear();
+(accounts || []).forEach(r => mem.accounts.set(r.id, clone(r)));
+(categories || []).forEach(r => mem.categories.set(r.id, clone(r)));
+(transactions || []).forEach(r => mem.transactions.set(r.id, clone(r)));
+if (Array.isArray(meta)) {
+meta.forEach(r => { if (r && r.key) mem.meta.set(r.key, clone(r)); });
+}
+return;
+}
+return new Promise((resolve, reject) => {
+const tx = database.transaction(['accounts', 'categories', 'transactions', 'meta'], 'readwrite');
+const accStore = tx.objectStore('accounts');
+const catStore = tx.objectStore('categories');
+const txStore = tx.objectStore('transactions');
+const metaStore = tx.objectStore('meta');
+accStore.clear();
+catStore.clear();
+txStore.clear();
+(accounts || []).forEach(r => accStore.put(r));
+(categories || []).forEach(r => catStore.put(r));
+(transactions || []).forEach(r => txStore.put(r));
+if (Array.isArray(meta)) {
+meta.forEach(r => { if (r && r.key) metaStore.put(r); });
+}
+tx.oncomplete = () => resolve();
+tx.onerror = () => reject(tx.error);
+});
+}
+async function mergeAndDeleteAccount(sourceId, targetId) {
+if (!sourceId || !targetId || sourceId === targetId) {
+throw new Error('源账户与目标账户不能相同');
+}
+const database = await open();
+if (useMemory || !database) {
+const sourceAcc = mem.accounts.get(sourceId);
+const targetAcc = mem.accounts.get(targetId);
+if (!sourceAcc) throw new Error('源账户不存在');
+if (!targetAcc) throw new Error('目标账户不存在');
+const now = Date.now();
+const newTarget = clone(targetAcc);
+// 精确以分为单位累加初始余额，确保 balance(B_after) === balance(A_before) + balance(B_before)
+newTarget.initialBalance = DOMAIN_MODELS.fromCents(
+DOMAIN_MODELS.toCents(targetAcc.initialBalance) + DOMAIN_MODELS.toCents(sourceAcc.initialBalance)
+);
+newTarget.updatedAt = now;
+mem.accounts.set(targetId, newTarget);
+let migratedCount = 0;
+let removedSelfTransfers = 0;
+for (const [id, rec] of Array.from(mem.transactions.entries())) {
+const hitFrom = rec.accountId === sourceId;
+const hitTo = rec.toAccountId === sourceId;
+if (hitFrom || hitTo) {
+const isSelfTransfer = rec.type === 'transfer' && (
+(rec.accountId === sourceId && rec.toAccountId === targetId) ||
+(rec.accountId === targetId && rec.toAccountId === sourceId)
+);
+if (isSelfTransfer) {
+removedSelfTransfers += 1;
+mem.transactions.delete(id);
+} else {
+const updated = clone(rec);
+if (hitFrom) updated.accountId = targetId;
+if (hitTo) updated.toAccountId = targetId;
+updated.updatedAt = now;
+migratedCount += 1;
+mem.transactions.set(id, updated);
+}
+}
+}
+mem.accounts.delete(sourceId);
+return { migratedCount, removedSelfTransfers, sourceName: sourceAcc.name, targetName: targetAcc.name };
+}
+return new Promise((resolve, reject) => {
+const tx = database.transaction(['accounts', 'transactions'], 'readwrite');
+const accStore = tx.objectStore('accounts');
+const txStore = tx.objectStore('transactions');
+let migratedCount = 0;
+let removedSelfTransfers = 0;
+let sourceName = '';
+let targetName = '';
+let errMsg = null;
+const reqSrc = accStore.get(sourceId);
+reqSrc.onsuccess = () => {
+const sourceAcc = reqSrc.result;
+if (!sourceAcc) {
+errMsg = '源账户不存在';
+tx.abort();
+return;
+}
+const reqTgt = accStore.get(targetId);
+reqTgt.onsuccess = () => {
+const targetAcc = reqTgt.result;
+if (!targetAcc) {
+errMsg = '目标账户不存在';
+tx.abort();
+return;
+}
+sourceName = sourceAcc.name;
+targetName = targetAcc.name;
+const now = Date.now();
+// 精确以分为单位累加初始余额，确保 balance(B_after) === balance(A_before) + balance(B_before)
+targetAcc.initialBalance = DOMAIN_MODELS.fromCents(
+DOMAIN_MODELS.toCents(targetAcc.initialBalance) + DOMAIN_MODELS.toCents(sourceAcc.initialBalance)
+);
+targetAcc.updatedAt = now;
+accStore.put(targetAcc);
+const cursorReq = txStore.openCursor();
+cursorReq.onsuccess = (e) => {
+const cursor = e.target.result;
+if (!cursor) {
+accStore.delete(sourceId);
+return;
+}
+const rec = cursor.value;
+const hitFrom = rec.accountId === sourceId;
+const hitTo = rec.toAccountId === sourceId;
+if (hitFrom || hitTo) {
+const isSelfTransfer = rec.type === 'transfer' && (
+(rec.accountId === sourceId && rec.toAccountId === targetId) ||
+(rec.accountId === targetId && rec.toAccountId === sourceId)
+);
+if (isSelfTransfer) {
+removedSelfTransfers += 1;
+cursor.delete();
+} else {
+if (hitFrom) rec.accountId = targetId;
+if (hitTo) rec.toAccountId = targetId;
+rec.updatedAt = now;
+migratedCount += 1;
+cursor.update(rec);
+}
+}
+cursor.continue();
+};
+};
+};
+tx.oncomplete = () => resolve({ migratedCount, removedSelfTransfers, sourceName, targetName });
+tx.onerror = () => reject(tx.error || new Error(errMsg || '账户合并失败'));
+tx.onabort = () => reject(new Error(errMsg || '账户合并已中止'));
+});
+}
+async function mergeAndDeleteCategory(sourceId, targetId) {
+if (!sourceId || !targetId || sourceId === targetId) {
+throw new Error('源分类与目标分类不能相同');
+}
+const database = await open();
+if (useMemory || !database) {
+const sourceCat = mem.categories.get(sourceId);
+const targetCat = mem.categories.get(targetId);
+if (!sourceCat) throw new Error('源分类不存在');
+if (!targetCat) throw new Error('目标分类不存在');
+if (sourceCat.type !== targetCat.type) throw new Error('只能合并到相同收支类型的分类');
+const now = Date.now();
+let migratedCount = 0;
+for (const [id, rec] of Array.from(mem.transactions.entries())) {
+if (rec.categoryId === sourceId) {
+const updated = clone(rec);
+updated.categoryId = targetId;
+updated.updatedAt = now;
+migratedCount += 1;
+mem.transactions.set(id, updated);
+}
+}
+mem.categories.delete(sourceId);
+return { migratedCount, sourceName: sourceCat.name, targetName: targetCat.name };
+}
+return new Promise((resolve, reject) => {
+const tx = database.transaction(['categories', 'transactions'], 'readwrite');
+const catStore = tx.objectStore('categories');
+const txStore = tx.objectStore('transactions');
+let migratedCount = 0;
+let sourceName = '';
+let targetName = '';
+let errMsg = null;
+const reqSrc = catStore.get(sourceId);
+reqSrc.onsuccess = () => {
+const sourceCat = reqSrc.result;
+if (!sourceCat) {
+errMsg = '源分类不存在';
+tx.abort();
+return;
+}
+const reqTgt = catStore.get(targetId);
+reqTgt.onsuccess = () => {
+const targetCat = reqTgt.result;
+if (!targetCat) {
+errMsg = '目标分类不存在';
+tx.abort();
+return;
+}
+if (sourceCat.type !== targetCat.type) {
+errMsg = '只能合并到相同收支类型的分类';
+tx.abort();
+return;
+}
+sourceName = sourceCat.name;
+targetName = targetCat.name;
+const now = Date.now();
+const idx = txStore.index('by_category');
+const cursorReq = idx.openCursor(IDBKeyRange.only(sourceId));
+cursorReq.onsuccess = (e) => {
+const cursor = e.target.result;
+if (!cursor) {
+catStore.delete(sourceId);
+return;
+}
+const rec = cursor.value;
+rec.categoryId = targetId;
+rec.updatedAt = now;
+migratedCount += 1;
+cursor.update(rec);
+cursor.continue();
+};
+};
+};
+tx.oncomplete = () => resolve({ migratedCount, sourceName, targetName });
+tx.onerror = () => reject(tx.error || new Error(errMsg || '分类合并失败'));
+tx.onabort = () => reject(new Error(errMsg || '分类合并已中止'));
+});
+}
+return {
+open, getAll, get, put, remove, bulkPut, clearStore, replaceAllData,
+mergeAndDeleteAccount, mergeAndDeleteCategory, isMemoryMode, getFallbackReason
+};
+})();
+/* ==========================================================================
+* 3. DOMAIN_MODELS — 实体构造、精度工具、日期工具、HTML 转义
+* ========================================================================== */
+const DOMAIN_MODELS = {
+roundMoney(val) {
+const n = Number(val);
+if (!Number.isFinite(n)) return 0;
+return Math.round(n * 100) / 100;
+},
+toCents(val) {
+const n = Number(val);
+if (!Number.isFinite(n)) return 0;
+return Math.round(n * 100);
+},
+fromCents(cents) {
+return Math.round(cents) / 100;
+},
+formatMoney(val, showSign = false) {
+const n = DOMAIN_MODELS.roundMoney(val);
+const abs = Math.abs(n).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+if (n < 0) return `-¥${abs}`;
+if (showSign && n > 0) return `+¥${abs}`;
+return `¥${abs}`;
+},
+genId(prefix = 'id') {
+if (window.crypto && crypto.randomUUID) {
+return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+}
+return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+},
+todayStr() {
+const d = new Date();
+return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+},
+nowTimeStr() {
+const d = new Date();
+return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+},
+getPresetRange(preset) {
+const now = new Date();
+const y = now.getFullYear();
+const m = now.getMonth();
+const fmt = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+switch (preset) {
+case 'this_month':
+return { start: fmt(new Date(y, m, 1)), end: fmt(new Date(y, m + 1, 0)) };
+case 'last_month':
+return { start: fmt(new Date(y, m - 1, 1)), end: fmt(new Date(y, m, 0)) };
+case 'last_3m':
+return { start: fmt(new Date(y, m - 2, 1)), end: fmt(new Date(y, m + 1, 0)) };
+case 'this_year':
+return { start: `${y}-01-01`, end: `${y}-12-31` };
+case 'all':
+default:
+return { start: '', end: '' };
+}
+},
+formatDateLabel(dateStr) {
+if (!dateStr) return '未知日期';
+const today = DOMAIN_MODELS.todayStr();
+const d = new Date(dateStr + 'T00:00:00');
+const yest = new Date();
+yest.setDate(yest.getDate() - 1);
+const yestStr = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, '0')}-${String(yest.getDate()).padStart(2, '0')}`;
+const weeks = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const wk = isNaN(d.getTime()) ? '' : weeks[d.getDay()];
+if (dateStr === today) return `${dateStr} · 今天 (${wk})`;
+if (dateStr === yestStr) return `${dateStr} · 昨天 (${wk})`;
+return `${dateStr} · ${wk}`;
+},
+escapeHtml(str) {
+return String(str == null ? '' : str)
+.replace(/&/g, '&amp;')
+.replace(/</g, '&lt;')
+.replace(/>/g, '&gt;')
+.replace(/"/g, '&quot;')
+.replace(/'/g, '&#39;');
+},
+typeLabel(type) {
+return { expense: '支出', income: '收入', transfer: '转账', adjust: '平账' }[type] || type;
+},
+createAccount(data) {
+const now = Date.now();
+return {
+id: data.id || DOMAIN_MODELS.genId('acc'),
+name: String(data.name || '').trim(),
+initialBalance: DOMAIN_MODELS.roundMoney(data.initialBalance || 0),
+icon: data.icon || '🏦',
+color: data.color || '#2563eb',
+note: String(data.note || '').trim(),
+archived: Boolean(data.archived),
+createdAt: data.createdAt || now,
+updatedAt: now
+};
+},
+createCategory(data) {
+const now = Date.now();
+return {
+id: data.id || DOMAIN_MODELS.genId('cat'),
+name: String(data.name || '').trim(),
+icon: data.icon || '📦',
+color: data.color || '#64748b',
+type: data.type === 'income' ? 'income' : 'expense',
+createdAt: data.createdAt || now,
+updatedAt: now
+};
+},
+/**
+* 交易模型说明：
+* - expense:  amount > 0, 从 accountId 扣款, 计入支出统计
+* - income:   amount > 0, 入账到 accountId, 计入收入统计
+* - transfer: amount > 0, 从 accountId 转出到 toAccountId, 不计入收支统计
+* - adjust:   amount 为带符号差额 (正数调增/负数调减), 作用于 accountId, 不计入收支统计但反映在账户实时余额中
+*/
+createTransaction(data) {
+const now = Date.now();
+const type = ['expense', 'income', 'transfer', 'adjust'].includes(data.type) ? data.type : 'expense';
+let amount = DOMAIN_MODELS.roundMoney(data.amount || 0);
+if (type !== 'adjust') amount = Math.abs(amount);
+return {
+id: data.id || DOMAIN_MODELS.genId('tx'),
+type,
+amount,
+date: data.date || DOMAIN_MODELS.todayStr(),
+time: data.time || DOMAIN_MODELS.nowTimeStr(),
+accountId: data.accountId || '',
+toAccountId: type === 'transfer' ? (data.toAccountId || '') : '',
+categoryId: (type === 'expense' || type === 'income') ? (data.categoryId || '') : '',
+remark: String(data.remark || '').trim(),
+createdAt: data.createdAt || now,
+updatedAt: now
+};
+}
+};
+/* ==========================================================================
+* 4. CALC_ENGINE — 实时余额、资产汇总、多维筛选、分类占比、月度趋势
+* ========================================================================== */
+const CALC_ENGINE = {
+computeBalances(accounts, transactions) {
+const centsMap = {};
+for (const acc of accounts) {
+centsMap[acc.id] = DOMAIN_MODELS.toCents(acc.initialBalance || 0);
+}
+for (const tx of transactions) {
+const amt = DOMAIN_MODELS.toCents(tx.amount);
+if (tx.type === 'expense') {
+if (centsMap[tx.accountId] !== undefined) centsMap[tx.accountId] -= amt;
+} else if (tx.type === 'income') {
+if (centsMap[tx.accountId] !== undefined) centsMap[tx.accountId] += amt;
+} else if (tx.type === 'transfer') {
+if (centsMap[tx.accountId] !== undefined) centsMap[tx.accountId] -= amt;
+if (centsMap[tx.toAccountId] !== undefined) centsMap[tx.toAccountId] += amt;
+} else if (tx.type === 'adjust') {
+if (centsMap[tx.accountId] !== undefined) centsMap[tx.accountId] += amt;
+}
+}
+const balances = {};
+let totalCents = 0;
+let activeCents = 0;
+for (const acc of accounts) {
+const c = centsMap[acc.id] || 0;
+balances[acc.id] = DOMAIN_MODELS.fromCents(c);
+totalCents += c;
+if (!acc.archived) activeCents += c;
+}
+return {
+byAccount: balances,
+netWorth: DOMAIN_MODELS.fromCents(totalCents),
+activeWorth: DOMAIN_MODELS.fromCents(activeCents)
+};
+},
+filterTransactions(transactions, filters, accountMap, categoryMap) {
+const kw = (filters.keyword || '').trim().toLowerCase();
+const type = filters.type || 'all';
+const accId = filters.accountId || 'all';
+const catId = filters.categoryId || 'all';
+const start = filters.startDate || '';
+const end = filters.endDate || '';
+const result = transactions.filter((tx) => {
+if (type === 'ie' && tx.type !== 'income' && tx.type !== 'expense') return false;
+else if (type !== 'all' && type !== 'ie' && tx.type !== type) return false;
+if (accId !== 'all' && tx.accountId !== accId && tx.toAccountId !== accId) return false;
+if (catId !== 'all' && tx.categoryId !== catId) return false;
+if (start && tx.date < start) return false;
+if (end && tx.date > end) return false;
+if (kw) {
+const accName = (accountMap[tx.accountId]?.name || '').toLowerCase();
+const toAccName = (accountMap[tx.toAccountId]?.name || '').toLowerCase();
+const catName = (categoryMap[tx.categoryId]?.name || '').toLowerCase();
+const remark = (tx.remark || '').toLowerCase();
+const amtStr = String(tx.amount);
+if (!remark.includes(kw) && !accName.includes(kw) && !toAccName.includes(kw) && !catName.includes(kw) && !amtStr.includes(kw)) {
+return false;
+}
+}
+return true;
+});
+// 按日期、时间、创建时间倒序
+result.sort((a, b) => {
+if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+if ((a.time || '') !== (b.time || '')) return (a.time || '') < (b.time || '') ? 1 : -1;
+return (b.createdAt || 0) - (a.createdAt || 0);
+});
+return result;
+},
+summarize(transactions) {
+let incomeCents = 0;
+let expenseCents = 0;
+let transferCents = 0;
+let adjustNetCents = 0;
+let count = transactions.length;
+for (const tx of transactions) {
+const amt = DOMAIN_MODELS.toCents(tx.amount);
+if (tx.type === 'income') incomeCents += amt;
+else if (tx.type === 'expense') expenseCents += amt;
+else if (tx.type === 'transfer') transferCents += amt;
+else if (tx.type === 'adjust') adjustNetCents += amt;
+}
+return {
+income: DOMAIN_MODELS.fromCents(incomeCents),
+expense: DOMAIN_MODELS.fromCents(expenseCents),
+balance: DOMAIN_MODELS.fromCents(incomeCents - expenseCents),
+transfer: DOMAIN_MODELS.fromCents(transferCents),
+adjustNet: DOMAIN_MODELS.fromCents(adjustNetCents),
+count
+};
+},
+groupByDate(transactions) {
+const groups = [];
+let current = null;
+for (const tx of transactions) {
+if (!current || current.date !== tx.date) {
+current = { date: tx.date, items: [], incomeCents: 0, expenseCents: 0 };
+groups.push(current);
+}
+current.items.push(tx);
+if (tx.type === 'income') current.incomeCents += DOMAIN_MODELS.toCents(tx.amount);
+else if (tx.type === 'expense') current.expenseCents += DOMAIN_MODELS.toCents(tx.amount);
+}
+return groups.map(g => ({
+...g,
+income: DOMAIN_MODELS.fromCents(g.incomeCents),
+expense: DOMAIN_MODELS.fromCents(g.expenseCents)
+}));
+},
+categoryBreakdown(transactions, type, categoryMap) {
+const map = {};
+let totalCents = 0;
+for (const tx of transactions) {
+if (tx.type !== type) continue;
+const key = tx.categoryId || '__uncategorized__';
+const amt = DOMAIN_MODELS.toCents(tx.amount);
+map[key] = (map[key] || 0) + amt;
+totalCents += amt;
+}
+const items = Object.entries(map).map(([catId, cents]) => {
+const cat = categoryMap[catId];
+return {
+categoryId: catId,
+name: cat ? cat.name : '未分类',
+icon: cat ? cat.icon : '📌',
+color: cat ? cat.color : '#94a3b8',
+amount: DOMAIN_MODELS.fromCents(cents),
+pct: totalCents > 0 ? (cents / totalCents) * 100 : 0
+};
+});
+items.sort((a, b) => b.amount - a.amount);
+return { total: DOMAIN_MODELS.fromCents(totalCents), items };
+},
+monthlyTrend(transactions, months = 6) {
+const now = new Date();
+const buckets = [];
+const bucketMap = {};
+for (let i = months - 1; i >= 0; i--) {
+const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const label = months <= 6 ? `${d.getMonth() + 1}月` : `${String(d.getFullYear()).slice(2)}/${d.getMonth() + 1}`;
+const b = { ym, label, incomeCents: 0, expenseCents: 0 };
+buckets.push(b);
+bucketMap[ym] = b;
+}
+for (const tx of transactions) {
+if (!tx.date || tx.date.length < 7) continue;
+const ym = tx.date.slice(0, 7);
+const b = bucketMap[ym];
+if (!b) continue;
+if (tx.type === 'income') b.incomeCents += DOMAIN_MODELS.toCents(tx.amount);
+else if (tx.type === 'expense') b.expenseCents += DOMAIN_MODELS.toCents(tx.amount);
+}
+return buckets.map(b => ({
+ym: b.ym,
+label: b.label,
+income: DOMAIN_MODELS.fromCents(b.incomeCents),
+expense: DOMAIN_MODELS.fromCents(b.expenseCents),
+balance: DOMAIN_MODELS.fromCents(b.incomeCents - b.expenseCents)
+}));
+},
+estimateSizeBytes(obj) {
+try {
+return new Blob([JSON.stringify(obj)]).size;
+} catch (e) {
+return JSON.stringify(obj).length * 2;
+}
+},
+formatBytes(bytes) {
+if (bytes < 1024) return `${bytes} B`;
+if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+};
+/* ==========================================================================
+* 5. SYNC_SERVICE — 备份导出、JSON 合并/覆盖导入、CSV 导出、演示数据
+* ========================================================================== */
+const SYNC_SERVICE = {
+buildBackupPayload(state, year = null) {
+const txs = year
+? state.transactions.filter(t => t.date && t.date.startsWith(String(year) + '-'))
+: state.transactions;
+return {
+app: 'LiteLedger',
+schemaVersion: APP_CONFIG.SCHEMA_VERSION,
+dbVersion: APP_CONFIG.DB_VERSION,
+exportedAt: new Date().toISOString(),
+scope: year ? `year:${year}` : 'full',
+accounts: state.accounts,
+categories: state.categories,
+transactions: txs,
+meta: [
+{ key: 'monthlyBudget', value: state.settings.monthlyBudget || 0 },
+{ key: 'remarkTemplates', value: state.settings.remarkTemplates || APP_CONFIG.DEFAULT_REMARK_TEMPLATES }
+]
+};
+},
+triggerDownload(content, filename, mimeType) {
+const blob = new Blob([content], { type: mimeType });
+const url = URL.createObjectURL(blob);
+const a = document.createElement('a');
+a.href = url;
+a.download = filename;
+document.body.appendChild(a);
+a.click();
+document.body.removeChild(a);
+setTimeout(() => URL.revokeObjectURL(url), 1000);
+},
+async exportJson(state, year = null) {
+const payload = SYNC_SERVICE.buildBackupPayload(state, year);
+const tag = year ? `${year}` : `full_${DOMAIN_MODELS.todayStr()}`;
+const filename = `liteledger_backup_${tag}.json`;
+SYNC_SERVICE.triggerDownload(JSON.stringify(payload, null, 2), filename, 'application/json;charset=utf-8');
+const nowIso = new Date().toISOString();
+await IDB_STORE.put('meta', { key: 'lastBackupAt', value: nowIso });
+state.settings.lastBackupAt = nowIso;
+return { filename, count: payload.transactions.length };
+},
+exportCsv(transactions, accountMap, categoryMap, suffix = 'export') {
+const header = ['ID', '日期', '时间', '类型', '金额', '账户', '转入账户', '分类', '备注'];
+const esc = (v) => {
+const s = String(v == null ? '' : v);
+if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+return s;
+};
+const rows = transactions.map(tx => [
+tx.id,
+tx.date,
+tx.time || '',
+DOMAIN_MODELS.typeLabel(tx.type),
+tx.type === 'expense' ? -Math.abs(tx.amount) : tx.amount,
+accountMap[tx.accountId]?.name || '',
+tx.type === 'transfer' ? (accountMap[tx.toAccountId]?.name || '') : '',
+categoryMap[tx.categoryId]?.name || '',
+tx.remark || ''
+].map(esc).join(','));
+const csv = '\uFEFF' + [header.join(','), ...rows].join('\r\n');
+const filename = `liteledger_${suffix}_${DOMAIN_MODELS.todayStr()}.csv`;
+SYNC_SERVICE.triggerDownload(csv, filename, 'text/csv;charset=utf-8');
+return { filename, count: transactions.length };
+},
+validateBackup(data) {
+if (!data || typeof data !== 'object') throw new Error('无效的 JSON 文件格式');
+if (!Array.isArray(data.accounts) || !Array.isArray(data.categories) || !Array.isArray(data.transactions)) {
+throw new Error('备份文件缺少 accounts / categories / transactions 数组');
+}
+return {
+accounts: data.accounts.map(a => DOMAIN_MODELS.createAccount(a)),
+categories: data.categories.map(c => DOMAIN_MODELS.createCategory(c)),
+transactions: data.transactions.map(t => DOMAIN_MODELS.createTransaction(t)),
+meta: Array.isArray(data.meta) ? data.meta : [],
+schemaVersion: data.schemaVersion || 1,
+exportedAt: data.exportedAt || ''
+};
+},
+async importBackup(parsed, mode, currentState) {
+if (mode === 'overwrite') {
+await IDB_STORE.replaceAllData({
+accounts: parsed.accounts,
+categories: parsed.categories,
+transactions: parsed.transactions,
+meta: [...parsed.meta, { key: 'seeded', value: true }]
+});
+return { addedTx: parsed.transactions.length, addedAcc: parsed.accounts.length, addedCat: parsed.categories.length, skippedTx: 0 };
+}
+// merge: 按 ID 去重合并
+const existingAccIds = new Set(currentState.accounts.map(a => a.id));
+const existingCatIds = new Set(currentState.categories.map(c => c.id));
+const existingTxIds = new Set(currentState.transactions.map(t => t.id));
+const newAccounts = parsed.accounts.filter(a => !existingAccIds.has(a.id));
+const newCategories = parsed.categories.filter(c => !existingCatIds.has(c.id));
+const newTxs = parsed.transactions.filter(t => !existingTxIds.has(t.id));
+await IDB_STORE.bulkPut('accounts', newAccounts);
+await IDB_STORE.bulkPut('categories', newCategories);
+await IDB_STORE.bulkPut('transactions', newTxs);
+return {
+addedAcc: newAccounts.length,
+addedCat: newCategories.length,
+addedTx: newTxs.length,
+skippedTx: parsed.transactions.length - newTxs.length
+};
+},
+async generateDemoTransactions(state) {
+const now = new Date();
+const activeAccs = state.accounts.filter(a => !a.archived);
+const expCats = state.categories.filter(c => c.type === 'expense');
+const incCats = state.categories.filter(c => c.type === 'income');
+if (!activeAccs.length || !expCats.length || !incCats.length) {
+throw new Error('请先确保至少有一个账户及收入/支出分类');
+}
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const rnd = (min, max) => Math.round((min + Math.random() * (max - min)) * 100) / 100;
+const remarkPool = {
+'餐饮': ['早餐豆浆油条', '工作日午餐', '朋友聚餐', '周末咖啡'],
+'交通': ['地铁通勤', '打车回家', '公交卡充值'],
+'购物': ['衣物鞋帽', '数码配件', '网购日用品'],
+'日用': ['超市采购', '生活纸品', '便利店'],
+'居住': ['房租', '水电燃气费', '物业宽带'],
+'娱乐': ['电影票', '会员订阅', '周末游玩'],
+'医疗': ['药店买药', '体检挂号'],
+'育儿': ['奶粉纸尿裤', '绘本玩具'],
+'工资': ['月度工资'],
+'奖金': ['绩效奖金'],
+'理财': ['基金收益', '余额宝利息'],
+'报销': ['差旅报销']
+};
+const batch = [];
+const pad = (n) => String(n).padStart(2, '0');
+for (let m = 5; m >= 0; m--) {
+const dt = new Date(now.getFullYear(), now.getMonth() - m, 1);
+const y = dt.getFullYear();
+const mo = dt.getMonth();
+const maxDay = (m === 0) ? Math.max(1, now.getDate()) : new Date(y, mo + 1, 0).getDate();
+// 每月工资
+const salaryCat = incCats.find(c => c.name === '工资') || incCats[0];
+const salaryDay = Math.min(10, maxDay);
+batch.push(DOMAIN_MODELS.createTransaction({
+type: 'income',
+amount: rnd(12000, 15500),
+date: `${y}-${pad(mo + 1)}-${pad(salaryDay)}`,
+time: '10:30',
+accountId: activeAccs[0].id,
+categoryId: salaryCat.id,
+remark: '月度工资（演示）'
+}));
+// 房租
+const houseCat = expCats.find(c => c.name === '居住');
+if (houseCat) {
+batch.push(DOMAIN_MODELS.createTransaction({
+type: 'expense',
+amount: 3200,
+date: `${y}-${pad(mo + 1)}-${pad(Math.min(5, maxDay))}`,
+time: '09:00',
+accountId: activeAccs[0].id,
+categoryId: houseCat.id,
+remark: '房租（演示）'
+}));
+}
+// 转账一次
+if (activeAccs.length >= 2) {
+batch.push(DOMAIN_MODELS.createTransaction({
+type: 'transfer',
+amount: rnd(1000, 2500),
+date: `${y}-${pad(mo + 1)}-${pad(Math.min(12, maxDay))}`,
+time: '12:15',
+accountId: activeAccs[0].id,
+toAccountId: activeAccs[1].id,
+remark: '转入日常消费账户（演示）'
+}));
+}
+// 若干日常支出
+const expCount = m === 0 ? Math.min(14, maxDay + 4) : 16;
+for (let i = 0; i < expCount; i++) {
+const cat = pick(expCats);
+const day = 1 + Math.floor(Math.random() * maxDay);
+const hr = 8 + Math.floor(Math.random() * 13);
+const mi = Math.floor(Math.random() * 60);
+const pool = remarkPool[cat.name];
+batch.push(DOMAIN_MODELS.createTransaction({
+type: 'expense',
+amount: cat.name === '居住' ? rnd(80, 350) : rnd(15, 280),
+date: `${y}-${pad(mo + 1)}-${pad(day)}`,
+time: `${pad(hr)}:${pad(mi)}`,
+accountId: pick(activeAccs).id,
+categoryId: cat.id,
+remark: pool ? pick(pool) : `${cat.name}消费`
+}));
+}
+// 偶尔一笔其他收入
+if (Math.random() > 0.35) {
+const ic = pick(incCats.filter(c => c.id !== salaryCat.id).length ? incCats.filter(c => c.id !== salaryCat.id) : incCats);
+const day = 1 + Math.floor(Math.random() * maxDay);
+const pool = remarkPool[ic.name];
+batch.push(DOMAIN_MODELS.createTransaction({
+type: 'income',
+amount: rnd(120, 1200),
+date: `${y}-${pad(mo + 1)}-${pad(day)}`,
+time: '15:20',
+accountId: pick(activeAccs).id,
+categoryId: ic.id,
+remark: pool ? pick(pool) : `${ic.name}入账`
+}));
+}
+}
+await IDB_STORE.bulkPut('transactions', batch);
+return batch.length;
+}
+};
+/* ==========================================================================
+* 6. CHART_RENDERER — 零外部依赖纯 inline SVG 环形图与趋势图
+* ========================================================================== */
+const CHART_RENDERER = {
+renderDonutSvg(items, total) {
+const size = 200;
+const cx = 100;
+const cy = 100;
+const r = 74;
+const sw = 24;
+const circ = 2 * Math.PI * r;
+if (!items.length || total <= 0) {
+return `
+<svg viewBox="0 0 ${size} ${size}" width="100%" height="100%">
+<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--bg-subtle)" stroke-width="${sw}" />
+</svg>`;
+}
+let offset = 0;
+const segments = items.map((item) => {
+const frac = item.amount / total;
+const len = Math.max(0.5, frac * circ);
+const seg = `<circle class="donut-seg"
+cx="${cx}" cy="${cy}" r="${r}"
+fill="none"
+stroke="${DOMAIN_MODELS.escapeHtml(item.color)}"
+stroke-width="${sw}"
+stroke-dasharray="${len} ${circ}"
+stroke-dashoffset="${-offset}"
+transform="rotate(-90 ${cx} ${cy})"
+data-tip="${DOMAIN_MODELS.escapeHtml(item.icon + ' ' + item.name + '：' + DOMAIN_MODELS.formatMoney(item.amount) + ' (' + item.pct.toFixed(1) + '%)')}"
+style="cursor:pointer; transition: stroke-width 0.15s, opacity 0.15s;"
+/>`;
+offset += len;
+return seg;
+}).join('');
+return `<svg viewBox="0 0 ${size} ${size}" width="100%" height="100%">${segments}</svg>`;
+},
+renderTrendSvg(series) {
+const W = 680;
+const H = 250;
+const padL = 58;
+const padR = 16;
+const padT = 22;
+const padB = 34;
+const plotW = W - padL - padR;
+const plotH = H - padT - padB;
+const maxVal = Math.max(
+100,
+...series.map(d => Math.max(d.income, d.expense, Math.abs(d.balance)))
+);
+const niceMax = Math.ceil(maxVal / (Math.pow(10, Math.floor(Math.log10(maxVal))) / 2)) * (Math.pow(10, Math.floor(Math.log10(maxVal))) / 2);
+const yScale = (v) => padT + plotH - (Math.max(0, v) / niceMax) * plotH;
+const gridTicks = [0, 0.25, 0.5, 0.75, 1];
+const grids = gridTicks.map(t => {
+const val = niceMax * t;
+const y = yScale(val);
+const lbl = val >= 10000 ? `${(val / 10000).toFixed(1)}w` : Math.round(val);
+return `
+<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="${t === 0 ? '' : '3 3'}" />
+<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--text-muted)">${lbl}</text>
+`;
+}).join('');
+const step = plotW / Math.max(1, series.length);
+const barW = Math.min(20, step * 0.3);
+const bars = series.map((d, i) => {
+const center = padL + i * step + step / 2;
+const incH = (d.income / niceMax) * plotH;
+const expH = (d.expense / niceMax) * plotH;
+const tip = `${d.ym} | 收入 ${DOMAIN_MODELS.formatMoney(d.income)} · 支出 ${DOMAIN_MODELS.formatMoney(d.expense)} · 结余 ${DOMAIN_MODELS.formatMoney(d.balance, true)}`;
+return `
+<g class="trend-col" data-tip="${DOMAIN_MODELS.escapeHtml(tip)}" style="cursor:pointer;">
+<rect x="${center - step / 2}" y="${padT}" width="${step}" height="${plotH}" fill="transparent" />
+<rect x="${center - barW - 1.5}" y="${yScale(d.income)}" width="${barW}" height="${Math.max(0, incH)}" rx="3" fill="var(--income)" opacity="0.88" />
+<rect x="${center + 1.5}" y="${yScale(d.expense)}" width="${barW}" height="${Math.max(0, expH)}" rx="3" fill="var(--expense)" opacity="0.88" />
+<text x="${center}" y="${H - 12}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${DOMAIN_MODELS.escapeHtml(d.label)}</text>
+</g>
+`;
+}).join('');
+// 结余折线（仅对非负区映射，负值贴底并标记）
+const pts = series.map((d, i) => {
+const cx = padL + i * step + step / 2;
+const clamped = Math.max(0, Math.min(niceMax, d.balance));
+return `${cx},${yScale(clamped)}`;
+});
+const linePath = pts.length > 1 ? `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--primary)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" pointer-events="none" />` : '';
+const dots = series.map((d, i) => {
+const cx = padL + i * step + step / 2;
+const clamped = Math.max(0, Math.min(niceMax, d.balance));
+const cy = yScale(clamped);
+return `<circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--bg-elevated)" stroke="var(--primary)" stroke-width="2" pointer-events="none" />`;
+}).join('');
+return `
+<svg viewBox="0 0 ${W} ${H}" width="100%" style="height:auto; display:block;">
+${grids}
+${bars}
+${linePath}
+${dots}
+</svg>
+<div style="display:flex; justify-content:center; gap:18px; font-size:12px; color:var(--text-muted); margin-top:4px;">
+<span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:10px;height:10px;border-radius:2px;background:var(--income);display:inline-block;"></i>收入</span>
+<span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:10px;height:10px;border-radius:2px;background:var(--expense);display:inline-block;"></i>支出</span>
+<span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:12px;height:2.5px;border-radius:2px;background:var(--primary);display:inline-block;"></i>结余趋势</span>
+</div>
+`;
+}
+};
+/* ==========================================================================
+* 7. UI_STATE — 内存态与筛选条件
+* ========================================================================== */
+const UI_STATE = {
+view: 'overview',
+accounts: [],
+categories: [],
+transactions: [],
+settings: {
+theme: 'light',
+monthlyBudget: 0,
+lastBackupAt: '',
+remarkTemplates: [...APP_CONFIG.DEFAULT_REMARK_TEMPLATES]
+},
+filters: {
+preset: 'this_month',
+startDate: DOMAIN_MODELS.getPresetRange('this_month').start,
+endDate: DOMAIN_MODELS.getPresetRange('this_month').end,
+type: 'ie',
+accountId: 'all',
+categoryId: 'all',
+keyword: ''
+},
+txPage: 1,
+chartType: 'expense', // 'expense' | 'income'
+trendMonths: 6,       // 6 | 12
+catTab: 'expense',    // 'expense' | 'income'
+showArchivedAccounts: false,
+modalOnConfirm: null,
+accountMap: {},
+categoryMap: {},
+rebuildMaps() {
+this.accountMap = {};
+for (const a of this.accounts) this.accountMap[a.id] = a;
+this.categoryMap = {};
+for (const c of this.categories) this.categoryMap[c.id] = c;
+}
+};
+/* ==========================================================================
+* 8. UI_RENDER — 视图与弹窗渲染
+* ========================================================================== */
+const UI_RENDER = {
+esc: DOMAIN_MODELS.escapeHtml,
+toast(msg, kind = 'info') {
+const box = document.getElementById('toast-container');
+const el = document.createElement('div');
+el.className = `toast ${kind}`;
+el.textContent = msg;
+box.appendChild(el);
+setTimeout(() => {
+el.style.opacity = '0';
+el.style.transition = 'opacity 0.2s';
+setTimeout(() => el.remove(), 220);
+}, 2800);
+},
+openModal({ title, bodyHtml, footerHtml, onMount }) {
+document.getElementById('modal-title').textContent = title;
+document.getElementById('modal-body').innerHTML = bodyHtml;
+document.getElementById('modal-footer').innerHTML = footerHtml || '';
+document.getElementById('modal-backdrop').classList.add('open');
+if (typeof onMount === 'function') onMount();
+},
+closeModal() {
+document.getElementById('modal-backdrop').classList.remove('open');
+},
+applyTheme(theme) {
+UI_STATE.settings.theme = theme;
+document.documentElement.setAttribute('data-theme', theme);
+if (document.body) {
+document.body.style.background = '';
+document.body.style.color = '';
+}
+const metaTheme = document.getElementById('meta-theme-color');
+if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#131c31' : '#f8fafc');
+const lbl = document.getElementById('theme-label-sidebar');
+if (lbl) lbl.textContent = theme === 'dark' ? '浅色模式' : '深色模式';
+try { localStorage.setItem('liteledger_theme', theme); } catch (e) {}
+},
+syncNav() {
+document.getElementById('topbar-title').textContent = APP_CONFIG.VIEW_TITLES[UI_STATE.view] || '总览';
+document.querySelectorAll('#desktop-nav .nav-item, #mobile-nav .bnav-item').forEach(btn => {
+btn.classList.toggle('active', btn.dataset.view === UI_STATE.view);
+});
+},
+render() {
+UI_STATE.rebuildMaps();
+UI_RENDER.syncNav();
+const container = document.getElementById('app-content');
+const memBanner = IDB_STORE.isMemoryMode()
+? `<div class="banner banner-info" style="font-size:12.5px;"><span>ℹ️ 当前预览环境不支持本地持久化（已自动切换为内存模式，功能可完整体验）。部署到 GitHub Pages 后将自动使用 IndexedDB。</span></div>`
+: '';
+switch (UI_STATE.view) {
+case 'overview': container.innerHTML = memBanner + UI_RENDER.viewOverview(); break;
+case 'transactions': container.innerHTML = memBanner + UI_RENDER.viewTransactions(); break;
+case 'accounts': container.innerHTML = memBanner + UI_RENDER.viewAccounts(); break;
+case 'categories': container.innerHTML = memBanner + UI_RENDER.viewCategories(); break;
+case 'analytics': container.innerHTML = memBanner + UI_RENDER.viewAnalytics(); break;
+case 'settings': container.innerHTML = memBanner + UI_RENDER.viewSettings(); break;
+default: container.innerHTML = memBanner + UI_RENDER.viewOverview();
+}
+EVENT_HANDLERS.bindViewEvents();
+},
+renderDatePresetRow() {
+const presets = [
+{ key: 'this_month', label: '本月' },
+{ key: 'last_month', label: '上月' },
+{ key: 'last_3m', label: '近3个月' },
+{ key: 'this_year', label: '今年' },
+{ key: 'all', label: '全部' }
+];
+return `
+<div class="chip-row">
+${presets.map(p => `<button class="chip ${UI_STATE.filters.preset === p.key ? 'active' : ''}" data-preset="${p.key}">${p.label}</button>`).join('')}
+</div>
+`;
+},
+renderKpiRow(summary, netWorth) {
+const periodText = UI_STATE.filters.preset === 'all' ? '全部时间' :
+`${UI_STATE.filters.startDate || '起始'} ~ ${UI_STATE.filters.endDate || '至今'}`;
+return `
+<div class="kpi-grid">
+<div class="kpi-card">
+<div class="kpi-label">总收入 <span class="kpi-dot" style="background:var(--income)"></span></div>
+<div class="kpi-value num text-income">${DOMAIN_MODELS.formatMoney(summary.income)}</div>
+<div class="kpi-sub">不含转账与平账</div>
+</div>
+<div class="kpi-card">
+<div class="kpi-label">总支出 <span class="kpi-dot" style="background:var(--expense)"></span></div>
+<div class="kpi-value num text-expense">${DOMAIN_MODELS.formatMoney(summary.expense)}</div>
+<div class="kpi-sub">共 ${summary.count} 笔记录</div>
+</div>
+<div class="kpi-card">
+<div class="kpi-label">周期结余 <span class="kpi-dot" style="background:var(--primary)"></span></div>
+<div class="kpi-value num ${summary.balance < 0 ? 'text-expense' : ''}">${DOMAIN_MODELS.formatMoney(summary.balance, true)}</div>
+<div class="kpi-sub truncate">${UI_RENDER.esc(periodText)}</div>
+</div>
+<div class="kpi-card">
+<div class="kpi-label">总资产 (净值) <span class="kpi-dot" style="background:var(--adjust)"></span></div>
+<div class="kpi-value num">${DOMAIN_MODELS.formatMoney(netWorth)}</div>
+<div class="kpi-sub">含全部账户实时余额</div>
+</div>
+</div>
+`;
+},
+renderTxRow(tx) {
+const acc = UI_STATE.accountMap[tx.accountId];
+const toAcc = UI_STATE.accountMap[tx.toAccountId];
+const cat = UI_STATE.categoryMap[tx.categoryId];
+let icon = '📌';
+let iconBg = 'var(--bg-subtle)';
+let title = '';
+let amountText = '';
+let amountClass = '';
+let accountDesc = '';
+if (tx.type === 'expense') {
+icon = cat ? cat.icon : '💸';
+iconBg = cat ? `${cat.color}20` : 'var(--expense-soft)';
+title = cat ? cat.name : '未分类支出';
+amountText = `-${DOMAIN_MODELS.formatMoney(tx.amount)}`;
+amountClass = 'text-expense';
+accountDesc = acc ? acc.name : '未知账户';
+} else if (tx.type === 'income') {
+icon = cat ? cat.icon : '💰';
+iconBg = cat ? `${cat.color}20` : 'var(--income-soft)';
+title = cat ? cat.name : '未分类收入';
+amountText = `+${DOMAIN_MODELS.formatMoney(tx.amount)}`;
+amountClass = 'text-income';
+accountDesc = acc ? acc.name : '未知账户';
+} else if (tx.type === 'transfer') {
+icon = '⇄';
+iconBg = 'var(--transfer-soft)';
+title = '内部转账';
+amountText = DOMAIN_MODELS.formatMoney(tx.amount);
+amountClass = 'text-transfer';
+accountDesc = `${acc ? acc.name : '未知'} → ${toAcc ? toAcc.name : '未知'}`;
+} else if (tx.type === 'adjust') {
+icon = '⚖️';
+iconBg = 'var(--adjust-soft)';
+title = '余额平账';
+amountText = DOMAIN_MODELS.formatMoney(tx.amount, true);
+amountClass = 'text-adjust';
+accountDesc = acc ? acc.name : '未知账户';
+}
+const badgeClass = `badge-${tx.type}`;
+return `
+<div class="tx-row" data-edit-tx="${UI_RENDER.esc(tx.id)}">
+<div class="tx-icon" style="background:${iconBg};">${icon}</div>
+<div class="tx-main">
+<div class="tx-title-row">
+<span class="tx-title">${UI_RENDER.esc(title)}</span>
+<span class="badge ${badgeClass}">${DOMAIN_MODELS.typeLabel(tx.type)}</span>
+${tx.remark ? `<span class="text-sm muted truncate" style="max-width:260px;">· ${UI_RENDER.esc(tx.remark)}</span>` : ''}
+</div>
+<div class="tx-meta">
+<span>${UI_RENDER.esc(accountDesc)}</span>
+${tx.time ? `<span>· ${UI_RENDER.esc(tx.time)}</span>` : ''}
+</div>
+</div>
+<div class="tx-amount num ${amountClass}">${amountText}</div>
+<div class="tx-actions">
+<button class="icon-btn" data-edit-tx="${UI_RENDER.esc(tx.id)}" title="编辑" aria-label="编辑">✏️</button>
+<button class="icon-btn" data-del-tx="${UI_RENDER.esc(tx.id)}" title="删除" aria-label="删除">🗑️</button>
+</div>
+</div>
+`;
+},
+renderDonutCard(txs) {
+const bd = CALC_ENGINE.categoryBreakdown(txs, UI_STATE.chartType, UI_STATE.categoryMap);
+const label = UI_STATE.chartType === 'expense' ? '总支出' : '总收入';
+return `
+<div class="card">
+<div class="card-header">
+<h3 class="card-title">分类占比</h3>
+<div class="segmented">
+<button class="seg-btn ${UI_STATE.chartType === 'expense' ? 'active type-expense' : ''}" data-chart-type="expense">支出</button>
+<button class="seg-btn ${UI_STATE.chartType === 'income' ? 'active type-income' : ''}" data-chart-type="income">收入</button>
+</div>
+</div>
+${bd.items.length === 0 ? `
+<div class="empty-state" style="padding:28px 12px;">
+<div class="empty-icon">🍩</div>
+<div class="text-sm">当前周期暂无${UI_STATE.chartType === 'expense' ? '支出' : '收入'}数据</div>
+</div>
+` : `
+<div class="donut-layout">
+<div class="donut-box">
+${CHART_RENDERER.renderDonutSvg(bd.items, bd.total)}
+<div class="donut-center">
+<div class="text-xs muted">${label}</div>
+<div class="num" style="font-size:16px;font-weight:700;margin-top:2px;">${DOMAIN_MODELS.formatMoney(bd.total)}</div>
+</div>
+</div>
+<div class="rank-list">
+${bd.items.map(it => `
+<div class="rank-item">
+<div class="rank-row">
+<div class="rank-name">
+<span>${it.icon}</span>
+<span class="truncate" style="font-weight:600;">${UI_RENDER.esc(it.name)}</span>
+<span class="text-xs muted num">${it.pct.toFixed(1)}%</span>
+</div>
+<span class="num" style="font-weight:600;">${DOMAIN_MODELS.formatMoney(it.amount)}</span>
+</div>
+<div class="rank-bar-bg">
+<div class="rank-bar-fill" style="width:${Math.max(2, it.pct)}%; background:${UI_RENDER.esc(it.color)};"></div>
+</div>
+</div>
+`).join('')}
+</div>
+</div>
+`}
+</div>
+`;
+},
+renderTrendCard() {
+const series = CALC_ENGINE.monthlyTrend(UI_STATE.transactions, UI_STATE.trendMonths);
+return `
+<div class="card">
+<div class="card-header">
+<h3 class="card-title">月度收支趋势</h3>
+<div class="segmented">
+<button class="seg-btn ${UI_STATE.trendMonths === 6 ? 'active' : ''}" data-trend-m="6">近6月</button>
+<button class="seg-btn ${UI_STATE.trendMonths === 12 ? 'active' : ''}" data-trend-m="12">近12月</button>
+</div>
+</div>
+<div class="chart-wrap">
+${CHART_RENDERER.renderTrendSvg(series)}
+</div>
+</div>
+`;
+},
+viewOverview() {
+const balances = CALC_ENGINE.computeBalances(UI_STATE.accounts, UI_STATE.transactions);
+const filtered = CALC_ENGINE.filterTransactions(UI_STATE.transactions, {
+...UI_STATE.filters,
+type: 'all',
+accountId: 'all',
+categoryId: 'all',
+keyword: ''
+}, UI_STATE.accountMap, UI_STATE.categoryMap);
+const summary = CALC_ENGINE.summarize(filtered);
+// 本月预算进度
+const thisMonthRange = DOMAIN_MODELS.getPresetRange('this_month');
+const thisMonthExp = CALC_ENGINE.summarize(
+UI_STATE.transactions.filter(t => t.date >= thisMonthRange.start && t.date <= thisMonthRange.end)
+).expense;
+const budget = Number(UI_STATE.settings.monthlyBudget || 0);
+const budgetPct = budget > 0 ? Math.min(100, (thisMonthExp / budget) * 100) : 0;
+const budgetRawPct = budget > 0 ? (thisMonthExp / budget) * 100 : 0;
+// 备份提醒
+let backupBanner = '';
+if (UI_STATE.transactions.length >= 20) {
+const last = UI_STATE.settings.lastBackupAt ? new Date(UI_STATE.settings.lastBackupAt) : null;
+const daysAgo = last ? Math.floor((Date.now() - last.getTime()) / 86400000) : null;
+if (!last || daysAgo >= APP_CONFIG.BACKUP_REMIND_DAYS) {
+backupBanner = `
+<div class="banner banner-warn">
+<span>💡 ${last ? `距离上次备份已过去 ${daysAgo} 天` : '您尚未导出过本地备份'}，建议定期下载 JSON 备份到安全位置。</span>
+<button class="btn btn-sm btn-adjust" data-action="quick-backup">立即备份</button>
+</div>`;
+}
+}
+const recent = UI_STATE.transactions
+.filter(t => t.type === 'income' || t.type === 'expense')
+.sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')) || (b.createdAt - a.createdAt))
+.slice(0, 6);
+return `
+${backupBanner}
+<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+${UI_RENDER.renderDatePresetRow()}
+${UI_STATE.transactions.length === 0 ? `<button class="btn btn-secondary btn-sm" data-action="load-demo">填入演示账单</button>` : ''}
+</div>
+${UI_RENDER.renderKpiRow(summary, balances.netWorth)}
+${budget > 0 ? `
+<div class="card" style="margin-bottom:16px;padding:14px 18px;">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+<span style="font-weight:600;font-size:13.5px;">本月支出预算</span>
+<span class="text-sm num">
+<strong class="${budgetRawPct > 100 ? 'text-expense' : ''}">${DOMAIN_MODELS.formatMoney(thisMonthExp)}</strong>
+/ ${DOMAIN_MODELS.formatMoney(budget)}
+<span class="muted">(${budgetRawPct.toFixed(0)}%)</span>
+</span>
+</div>
+<div class="budget-bar">
+<div class="budget-fill ${budgetRawPct > 100 ? 'over' : budgetRawPct > 80 ? 'warn' : ''}" style="width:${budgetPct}%;"></div>
+</div>
+</div>
+` : ''}
+<div class="two-col">
+${UI_RENDER.renderTrendCard()}
+${UI_RENDER.renderDonutCard(filtered)}
+</div>
+<div class="card">
+<div class="card-header">
+<h3 class="card-title">最近收支 <span class="text-xs muted" style="font-weight:500;">(不含转账与平账)</span></h3>
+<button class="btn btn-ghost btn-sm" data-go-view="transactions">查看全部 →</button>
+</div>
+${recent.length === 0 ? `
+<div class="empty-state">
+<div class="empty-icon">📒</div>
+<div class="empty-title">还没有任何账单记录</div>
+<div class="text-sm">点击右上角或右下角的「记一笔」开始记录，或载入演示数据体验图表。</div>
+<div class="empty-actions">
+<button class="btn btn-primary" data-action="open-add-tx">记第一笔</button>
+<button class="btn btn-secondary" data-action="load-demo">载入6个月演示数据</button>
+</div>
+</div>
+` : `
+<div style="margin:-6px -18px -18px;">
+${recent.map(tx => UI_RENDER.renderTxRow(tx)).join('')}
+</div>
+`}
+</div>
+`;
+},
+viewTransactions() {
+const filtered = CALC_ENGINE.filterTransactions(UI_STATE.transactions, UI_STATE.filters, UI_STATE.accountMap, UI_STATE.categoryMap);
+const summary = CALC_ENGINE.summarize(filtered);
+const visibleCount = UI_STATE.txPage * APP_CONFIG.PAGE_SIZE;
+const slice = filtered.slice(0, visibleCount);
+const groups = CALC_ENGINE.groupByDate(slice);
+const hasMore = filtered.length > visibleCount;
+return `
+<div class="card" style="margin-bottom:16px;">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+${UI_RENDER.renderDatePresetRow()}
+<div style="display:flex;gap:6px;flex-wrap:wrap;">
+<button class="btn btn-secondary btn-sm" data-action="reset-filters">重置筛选</button>
+<button class="btn btn-secondary btn-sm" data-action="export-csv-filtered">导出筛选 CSV</button>
+</div>
+</div>
+<div class="filter-bar">
+<input class="input" id="filter-keyword" type="search" placeholder="搜索备注 / 账户 / 分类 / 金额..." value="${UI_RENDER.esc(UI_STATE.filters.keyword)}" />
+<select class="select" id="filter-type">
+<option value="ie" ${UI_STATE.filters.type === 'ie' ? 'selected' : ''}>收支（不含转账/平账）</option>
+<option value="expense" ${UI_STATE.filters.type === 'expense' ? 'selected' : ''}>仅支出</option>
+<option value="income" ${UI_STATE.filters.type === 'income' ? 'selected' : ''}>仅收入</option>
+<option value="transfer" ${UI_STATE.filters.type === 'transfer' ? 'selected' : ''}>仅转账</option>
+<option value="adjust" ${UI_STATE.filters.type === 'adjust' ? 'selected' : ''}>仅平账</option>
+<option value="all" ${UI_STATE.filters.type === 'all' ? 'selected' : ''}>全部流水（含转账/平账）</option>
+</select>
+<select class="select" id="filter-account">
+<option value="all">全部账户</option>
+${UI_STATE.accounts.map(a => `<option value="${UI_RENDER.esc(a.id)}" ${UI_STATE.filters.accountId === a.id ? 'selected' : ''}>${a.icon} ${UI_RENDER.esc(a.name)}${a.archived ? ' (已归档)' : ''}</option>`).join('')}
+</select>
+<select class="select" id="filter-category">
+<option value="all">全部分类</option>
+<optgroup label="支出分类">
+${UI_STATE.categories.filter(c => c.type === 'expense').map(c => `<option value="${UI_RENDER.esc(c.id)}" ${UI_STATE.filters.categoryId === c.id ? 'selected' : ''}>${c.icon} ${UI_RENDER.esc(c.name)}</option>`).join('')}
+</optgroup>
+<optgroup label="收入分类">
+${UI_STATE.categories.filter(c => c.type === 'income').map(c => `<option value="${UI_RENDER.esc(c.id)}" ${UI_STATE.filters.categoryId === c.id ? 'selected' : ''}>${c.icon} ${UI_RENDER.esc(c.name)}</option>`).join('')}
+</optgroup>
+</select>
+</div>
+<div class="date-range-row">
+<span class="text-xs muted">自定义日期：</span>
+<input class="input" type="date" id="filter-start" value="${UI_RENDER.esc(UI_STATE.filters.startDate)}" />
+<span class="text-xs muted">至</span>
+<input class="input" type="date" id="filter-end" value="${UI_RENDER.esc(UI_STATE.filters.endDate)}" />
+<span class="text-xs muted" style="margin-left:auto;">
+筛选结果 <strong class="num">${summary.count}</strong> 笔 ·
+<span class="text-income num">收 ${DOMAIN_MODELS.formatMoney(summary.income)}</span> ·
+<span class="text-expense num">支 ${DOMAIN_MODELS.formatMoney(summary.expense)}</span> ·
+<span class="num">结余 ${DOMAIN_MODELS.formatMoney(summary.balance, true)}</span>
+</span>
+</div>
+</div>
+${groups.length === 0 ? `
+<div class="card empty-state">
+<div class="empty-icon">🔍</div>
+<div class="empty-title">没有找到符合条件的账单</div>
+<div class="text-sm">试试切换时间范围、清空关键词，或直接记一笔。</div>
+<div class="empty-actions">
+<button class="btn btn-secondary" data-action="reset-filters">清空筛选</button>
+<button class="btn btn-primary" data-action="open-add-tx">记一笔</button>
+</div>
+</div>
+` : `
+${groups.map(g => `
+<div class="tx-day-group">
+<div class="tx-day-header">
+<span class="tx-day-date">${UI_RENDER.esc(DOMAIN_MODELS.formatDateLabel(g.date))}</span>
+<div class="tx-day-sums num">
+${g.income > 0 ? `<span class="text-income">收 +${DOMAIN_MODELS.formatMoney(g.income)}</span>` : ''}
+${g.expense > 0 ? `<span class="text-expense">支 -${DOMAIN_MODELS.formatMoney(g.expense)}</span>` : ''}
+</div>
+</div>
+${g.items.map(tx => UI_RENDER.renderTxRow(tx)).join('')}
+</div>
+`).join('')}
+<div style="text-align:center;margin-top:14px;">
+<div class="text-xs muted" style="margin-bottom:8px;">已显示 ${slice.length} / ${filtered.length} 笔</div>
+${hasMore ? `<button class="btn btn-secondary" data-action="load-more-tx">加载更多 (${Math.min(APP_CONFIG.PAGE_SIZE, filtered.length - slice.length)} 笔)</button>` : ''}
+</div>
+`}
+`;
+},
+viewAccounts() {
+const balances = CALC_ENGINE.computeBalances(UI_STATE.accounts, UI_STATE.transactions);
+const refCount = {};
+for (const tx of UI_STATE.transactions) {
+if (tx.accountId) refCount[tx.accountId] = (refCount[tx.accountId] || 0) + 1;
+if (tx.toAccountId) refCount[tx.toAccountId] = (refCount[tx.toAccountId] || 0) + 1;
+}
+const archivedCount = UI_STATE.accounts.filter(a => a.archived).length;
+const shownAccounts = UI_STATE.showArchivedAccounts ? UI_STATE.accounts : UI_STATE.accounts.filter(a => !a.archived);
+return `
+<div class="card" style="margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;">
+<div>
+<div class="text-xs muted">总净资产 (含全部账户)</div>
+<div class="num" style="font-size:28px;font-weight:700;margin-top:2px;">${DOMAIN_MODELS.formatMoney(balances.netWorth)}</div>
+<div class="text-xs muted" style="margin-top:2px;">
+活跃账户 ${UI_STATE.accounts.length - archivedCount} 个 · 已归档 ${archivedCount} 个
+</div>
+</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+${archivedCount > 0 ? `<button class="btn btn-secondary btn-sm" data-action="toggle-archived">${UI_STATE.showArchivedAccounts ? '隐藏已归档' : `显示已归档 (${archivedCount})`}</button>` : ''}
+<button class="btn btn-primary btn-sm" data-action="open-add-account">+ 新增账户</button>
+</div>
+</div>
+<div class="account-grid">
+${shownAccounts.map(acc => {
+const bal = balances.byAccount[acc.id] || 0;
+const refs = refCount[acc.id] || 0;
+return `
+<div class="account-card ${acc.archived ? 'archived' : ''}">
+<div class="account-accent" style="background:${UI_RENDER.esc(acc.color)};"></div>
+<div class="account-top">
+<div class="account-icon" style="background:${UI_RENDER.esc(acc.color)};">${acc.icon}</div>
+<div style="min-width:0;flex:1;">
+<div style="font-weight:700;font-size:15px;display:flex;align-items:center;gap:6px;">
+<span class="truncate">${UI_RENDER.esc(acc.name)}</span>
+${acc.archived ? `<span class="badge badge-neutral">已归档</span>` : ''}
+</div>
+<div class="text-xs muted truncate">${UI_RENDER.esc(acc.note || `初始余额 ${DOMAIN_MODELS.formatMoney(acc.initialBalance)}`)}</div>
+</div>
+</div>
+<div>
+<div class="text-xs muted">当前余额</div>
+<div class="account-balance num ${bal < 0 ? 'text-expense' : ''}">${DOMAIN_MODELS.formatMoney(bal)}</div>
+<div class="text-xs muted">关联 ${refs} 笔账单 · 初始 ${DOMAIN_MODELS.formatMoney(acc.initialBalance)}</div>
+</div>
+<div class="account-footer">
+<button class="btn btn-adjust btn-xs" data-adjust-acc="${UI_RENDER.esc(acc.id)}">⚖️ 平账 / 调整余额</button>
+<div style="display:flex;gap:2px;">
+<button class="icon-btn" data-edit-acc="${UI_RENDER.esc(acc.id)}" title="编辑账户">✏️</button>
+<button class="icon-btn" data-archive-acc="${UI_RENDER.esc(acc.id)}" title="${acc.archived ? '恢复启用' : '归档账户'}">${acc.archived ? '♻️' : '📦'}</button>
+${refs > 0
+? `<button class="btn btn-danger btn-xs" data-del-acc="${UI_RENDER.esc(acc.id)}" title="该账户有 ${refs} 笔账单，需合并后删除">合并并删除</button>`
+: `<button class="icon-btn" data-del-acc="${UI_RENDER.esc(acc.id)}" title="删除账户">🗑️</button>`}
+</div>
+</div>
+</div>
+`;
+}).join('')}
+</div>
+`;
+},
+viewCategories() {
+const refCount = {};
+for (const tx of UI_STATE.transactions) {
+if (tx.categoryId) refCount[tx.categoryId] = (refCount[tx.categoryId] || 0) + 1;
+}
+const cats = UI_STATE.categories.filter(c => c.type === UI_STATE.catTab);
+return `
+<div class="card" style="margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+<div class="segmented">
+<button class="seg-btn ${UI_STATE.catTab === 'expense' ? 'active type-expense' : ''}" data-cat-tab="expense">支出分类 (${UI_STATE.categories.filter(c => c.type === 'expense').length})</button>
+<button class="seg-btn ${UI_STATE.catTab === 'income' ? 'active type-income' : ''}" data-cat-tab="income">收入分类 (${UI_STATE.categories.filter(c => c.type === 'income').length})</button>
+</div>
+<button class="btn btn-primary btn-sm" data-action="open-add-cat">+ 新增${UI_STATE.catTab === 'expense' ? '支出' : '收入'}分类</button>
+</div>
+<div class="cat-grid">
+${cats.map(cat => `
+<div class="cat-card">
+<div class="cat-info">
+<div class="cat-icon" style="background:${UI_RENDER.esc(cat.color)}20;">${cat.icon}</div>
+<div style="min-width:0;">
+<div style="font-weight:600;font-size:14px;" class="truncate">${UI_RENDER.esc(cat.name)}</div>
+<div class="text-xs muted">${refCount[cat.id] || 0} 笔账单</div>
+</div>
+</div>
+<div style="display:flex;gap:2px;flex-shrink:0;">
+<button class="icon-btn" data-edit-cat="${UI_RENDER.esc(cat.id)}" title="编辑">✏️</button>
+${(refCount[cat.id] || 0) > 0
+? `<button class="btn btn-danger btn-xs" data-del-cat="${UI_RENDER.esc(cat.id)}" title="该分类有 ${refCount[cat.id]} 笔账单，需合并后删除">合并删除</button>`
+: `<button class="icon-btn" data-del-cat="${UI_RENDER.esc(cat.id)}" title="删除">🗑️</button>`}
+</div>
+</div>
+`).join('')}
+</div>
+`;
+},
+viewAnalytics() {
+const balances = CALC_ENGINE.computeBalances(UI_STATE.accounts, UI_STATE.transactions);
+const filtered = CALC_ENGINE.filterTransactions(UI_STATE.transactions, {
+...UI_STATE.filters,
+type: 'all',
+accountId: 'all',
+categoryId: 'all',
+keyword: ''
+}, UI_STATE.accountMap, UI_STATE.categoryMap);
+const summary = CALC_ENGINE.summarize(filtered);
+return `
+<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+${UI_RENDER.renderDatePresetRow()}
+<div class="date-range-row" style="margin-top:0;">
+<input class="input" type="date" id="ana-start" value="${UI_RENDER.esc(UI_STATE.filters.startDate)}" />
+<span class="text-xs muted">至</span>
+<input class="input" type="date" id="ana-end" value="${UI_RENDER.esc(UI_STATE.filters.endDate)}" />
+</div>
+</div>
+${UI_RENDER.renderKpiRow(summary, balances.netWorth)}
+<div style="margin-bottom:16px;">
+${UI_RENDER.renderTrendCard()}
+</div>
+<div class="equal-col">
+${UI_RENDER.renderDonutCard(filtered)}
+<div class="card">
+<div class="card-header">
+<h3 class="card-title">周期统计摘要</h3>
+</div>
+<div class="stat-grid">
+<div class="stat-item">
+<div class="stat-item-label">内部转账总额</div>
+<div class="stat-item-val num text-transfer">${DOMAIN_MODELS.formatMoney(summary.transfer)}</div>
+</div>
+<div class="stat-item">
+<div class="stat-item-label">平账净调整</div>
+<div class="stat-item-val num text-adjust">${DOMAIN_MODELS.formatMoney(summary.adjustNet, true)}</div>
+</div>
+<div class="stat-item">
+<div class="stat-item-label">储蓄率</div>
+<div class="stat-item-val num">${summary.income > 0 ? ((summary.balance / summary.income) * 100).toFixed(1) + '%' : '--'}</div>
+</div>
+<div class="stat-item">
+<div class="stat-item-label">日均支出 (估算)</div>
+<div class="stat-item-val num">${(() => {
+const days = filtered.length ? new Set(filtered.map(t => t.date)).size : 0;
+return days > 0 ? DOMAIN_MODELS.formatMoney(summary.expense / days) : '¥0.00';
+})()}</div>
+</div>
+</div>
+<div class="text-xs muted" style="margin-top:12px;">
+说明：转账与平账严格不计入收入/支出统计；平账差额实时计入对应账户余额与总净资产。
+</div>
+</div>
+</div>
+`;
+},
+viewSettings() {
+const sizeBytes = CALC_ENGINE.estimateSizeBytes({
+accounts: UI_STATE.accounts,
+categories: UI_STATE.categories,
+transactions: UI_STATE.transactions
+});
+const years = [...new Set(UI_STATE.transactions.map(t => (t.date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
+const curYear = String(new Date().getFullYear());
+if (!years.includes(curYear)) years.unshift(curYear);
+const lastBackup = UI_STATE.settings.lastBackupAt
+? new Date(UI_STATE.settings.lastBackupAt).toLocaleString('zh-CN')
+: '尚未备份';
+return `
+<div class="card" style="margin-bottom:16px;">
+<div class="card-header">
+<h3 class="card-title">本地存储概览 (${IDB_STORE.isMemoryMode() ? '预览内存模式' : 'IndexedDB v' + APP_CONFIG.DB_VERSION})</h3>
+<button class="btn btn-secondary btn-sm" data-go-view="categories">分类管理 →</button>
+</div>
+<div class="stat-grid">
+<div class="stat-item">
+<div class="stat-item-label">账单总数</div>
+<div class="stat-item-val num">${UI_STATE.transactions.length.toLocaleString()}</div>
+</div>
+<div class="stat-item">
+<div class="stat-item-label">账户 / 分类</div>
+<div class="stat-item-val num">${UI_STATE.accounts.length} / ${UI_STATE.categories.length}</div>
+</div>
+<div class="stat-item">
+<div class="stat-item-label">估算数据体积</div>
+<div class="stat-item-val num">${CALC_ENGINE.formatBytes(sizeBytes)}</div>
+</div>
+<div class="stat-item">
+<div class="stat-item-label">上次备份时间</div>
+<div class="stat-item-val" style="font-size:13px;font-weight:600;margin-top:6px;">${UI_RENDER.esc(lastBackup)}</div>
+</div>
+</div>
+</div>
+<div class="equal-col">
+<div class="card">
+<div class="card-header"><h3 class="card-title">数据备份与导出</h3></div>
+<div style="display:flex;flex-direction:column;gap:12px;">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+<div>
+<div style="font-weight:600;font-size:14px;">导出全量 JSON 备份</div>
+<div class="text-xs muted">包含账户、分类、全部账单及 Schema 版本信息</div>
+</div>
+<button class="btn btn-primary btn-sm" data-action="export-full-json">导出全量</button>
+</div>
+<div style="border-top:1px solid var(--border);padding-top:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+<div>
+<div style="font-weight:600;font-size:14px;">按年导出 JSON</div>
+<div class="text-xs muted">便于按年份归档到 Git 仓库（通常 &lt; 1 MB/年）</div>
+</div>
+<div style="display:flex;gap:6px;">
+<select class="select" id="export-year-select" style="width:94px;padding:5px 8px;">
+${years.map(y => `<option value="${y}">${y}年</option>`).join('')}
+</select>
+<button class="btn btn-secondary btn-sm" data-action="export-year-json">导出</button>
+</div>
+</div>
+<div style="border-top:1px solid var(--border);padding-top:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+<div>
+<div style="font-weight:600;font-size:14px;">导出全部账单 CSV</div>
+<div class="text-xs muted">UTF-8 BOM 编码，Excel 打开中文不乱码</div>
+</div>
+<button class="btn btn-secondary btn-sm" data-action="export-csv-all">导出 CSV</button>
+</div>
+</div>
+</div>
+<div class="card">
+<div class="card-header"><h3 class="card-title">恢复与导入</h3></div>
+<p class="text-sm muted" style="margin:0 0 12px;">
+选择此前导出的 JSON 备份文件，可自由选择「<strong>合并导入（按 ID 去重）</strong>」或「<strong>覆盖恢复</strong>」。
+</p>
+<input type="file" id="import-json-input" accept=".json,application/json" style="display:none;" />
+<div style="display:flex;gap:8px;flex-wrap:wrap;">
+<button class="btn btn-primary btn-sm" data-action="trigger-import">选择 JSON 文件导入</button>
+<button class="btn btn-secondary btn-sm" data-action="load-demo">生成演示账单</button>
+</div>
+<div style="border-top:1px solid var(--border);margin-top:16px;padding-top:12px;">
+<div style="font-weight:600;font-size:13px;color:var(--danger);margin-bottom:6px;">危险操作</div>
+<button class="btn btn-danger btn-sm" data-action="clear-all-data">清空所有账单数据</button>
+</div>
+</div>
+</div>
+<div class="card">
+<div class="card-header"><h3 class="card-title">偏好设置</h3></div>
+<div class="form-row">
+<div class="form-field">
+<label class="form-label" for="setting-budget">每月支出预算（¥，设为 0 则隐藏进度条）</label>
+<div style="display:flex;gap:8px;">
+<input class="input num" type="number" step="100" min="0" id="setting-budget" value="${UI_STATE.settings.monthlyBudget || 0}" />
+<button class="btn btn-secondary btn-sm" data-action="save-budget">保存</button>
+</div>
+</div>
+<div class="form-field">
+<label class="form-label" for="setting-templates">快捷备注模板（用逗号分隔）</label>
+<div style="display:flex;gap:8px;">
+<input class="input" type="text" id="setting-templates" value="${UI_RENDER.esc((UI_STATE.settings.remarkTemplates || []).join('，'))}" />
+<button class="btn btn-secondary btn-sm" data-action="save-templates">保存</button>
+</div>
+</div>
+</div>
+</div>
+`;
+},
+/* -------------------------- 交易新增/编辑弹窗 -------------------------- */
+openTxModal(existingTx = null, defaultType = 'expense') {
+const isEdit = Boolean(existingTx);
+let curType = isEdit ? existingTx.type : defaultType;
+let curCatId = isEdit ? existingTx.categoryId : '';
+let curAdjDir = (isEdit && existingTx.type === 'adjust' && existingTx.amount < 0) ? -1 : 1;
+const activeAccounts = UI_STATE.accounts.filter(a => !a.archived || (isEdit && (a.id === existingTx.accountId || a.id === existingTx.toAccountId)));
+const defaultAccId = isEdit ? existingTx.accountId : (activeAccounts[0]?.id || '');
+const defaultToAccId = isEdit ? existingTx.toAccountId : (activeAccounts[1]?.id || activeAccounts[0]?.id || '');
+const renderBody = () => {
+const cats = UI_STATE.categories.filter(c => c.type === curType);
+if ((curType === 'expense' || curType === 'income') && !cats.some(c => c.id === curCatId)) {
+curCatId = cats[0]?.id || '';
+}
+const amtVal = isEdit ? Math.abs(existingTx.amount) : '';
+const templates = UI_STATE.settings.remarkTemplates || APP_CONFIG.DEFAULT_REMARK_TEMPLATES;
+return `
+<div class="segmented" style="width:100%;justify-content:space-between;" id="tx-type-seg">
+${['expense', 'income', 'transfer', 'adjust'].map(t => `
+<button type="button" class="seg-btn ${curType === t ? 'active type-' + t : ''}" data-tx-type="${t}" style="flex:1;">
+${DOMAIN_MODELS.typeLabel(t)}
+</button>
+`).join('')}
+</div>
+${curType === 'adjust' ? `
+<div class="form-field">
+<label class="form-label">调整方向</label>
+<div class="segmented">
+<button type="button" class="seg-btn ${curAdjDir === 1 ? 'active type-income' : ''}" data-adj-dir="1">调增余额 (+)</button>
+<button type="button" class="seg-btn ${curAdjDir === -1 ? 'active type-expense' : ''}" data-adj-dir="-1">调减余额 (-)</button>
+</div>
+</div>
+` : ''}
+<div class="form-field">
+<label class="form-label">金额</label>
+<div class="amount-input-wrap">
+<span class="amount-prefix">¥</span>
+<input class="amount-input" id="tx-amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" value="${amtVal}" required />
+</div>
+</div>
+${(curType === 'expense' || curType === 'income') ? `
+<div class="form-field">
+<label class="form-label">分类</label>
+<div class="picker-grid" id="tx-cat-grid">
+${cats.map(c => `
+<button type="button" class="picker-item ${curCatId === c.id ? 'active' : ''}" data-pick-cat="${UI_RENDER.esc(c.id)}">
+<span style="font-size:19px;">${c.icon}</span>
+<span class="truncate" style="max-width:60px;">${UI_RENDER.esc(c.name)}</span>
+</button>
+`).join('')}
+</div>
+</div>
+` : ''}
+<div class="form-row">
+<div class="form-field">
+<label class="form-label">${curType === 'transfer' ? '转出账户' : '账户'}</label>
+<select class="select" id="tx-account">
+${activeAccounts.map(a => `<option value="${UI_RENDER.esc(a.id)}" ${defaultAccId === a.id ? 'selected' : ''}>${a.icon} ${UI_RENDER.esc(a.name)}</option>`).join('')}
+</select>
+</div>
+${curType === 'transfer' ? `
+<div class="form-field">
+<label class="form-label">转入账户</label>
+<select class="select" id="tx-to-account">
+${activeAccounts.map(a => `<option value="${UI_RENDER.esc(a.id)}" ${defaultToAccId === a.id ? 'selected' : ''}>${a.icon} ${UI_RENDER.esc(a.name)}</option>`).join('')}
+</select>
+</div>
+` : `
+<div class="form-field">
+<label class="form-label">日期</label>
+<input class="input" type="date" id="tx-date" value="${isEdit ? existingTx.date : DOMAIN_MODELS.todayStr()}" />
+</div>
+`}
+</div>
+${curType === 'transfer' ? `
+<div class="form-row">
+<div class="form-field">
+<label class="form-label">日期</label>
+<input class="input" type="date" id="tx-date" value="${isEdit ? existingTx.date : DOMAIN_MODELS.todayStr()}" />
+</div>
+<div class="form-field">
+<label class="form-label">时间</label>
+<input class="input" type="time" id="tx-time" value="${isEdit ? (existingTx.time || '12:00') : DOMAIN_MODELS.nowTimeStr()}" />
+</div>
+</div>
+` : `
+<div class="form-field">
+<label class="form-label">时间</label>
+<input class="input" type="time" id="tx-time" value="${isEdit ? (existingTx.time || '12:00') : DOMAIN_MODELS.nowTimeStr()}" />
+</div>
+`}
+<div class="form-field">
+<label class="form-label">备注</label>
+<input class="input" id="tx-remark" type="text" placeholder="选填，例如：工作日午餐" value="${isEdit ? UI_RENDER.esc(existingTx.remark) : ''}" />
+${templates.length ? `
+<div class="chip-row" style="margin-top:4px;">
+${templates.slice(0, 8).map(t => `<button type="button" class="chip" data-tpl="${UI_RENDER.esc(t)}">${UI_RENDER.esc(t)}</button>`).join('')}
+</div>
+` : ''}
+</div>
+`;
+};
+const bindInner = () => {
+const body = document.getElementById('modal-body');
+body.querySelectorAll('[data-tx-type]').forEach(btn => {
+btn.addEventListener('click', () => {
+const savedAmt = document.getElementById('tx-amount')?.value;
+const savedRemark = document.getElementById('tx-remark')?.value;
+curType = btn.dataset.txType;
+body.innerHTML = renderBody();
+if (savedAmt) document.getElementById('tx-amount').value = savedAmt;
+if (savedRemark) document.getElementById('tx-remark').value = savedRemark;
+bindInner();
+});
+});
+body.querySelectorAll('[data-adj-dir]').forEach(btn => {
+btn.addEventListener('click', () => {
+const savedAmt = document.getElementById('tx-amount')?.value;
+const savedRemark = document.getElementById('tx-remark')?.value;
+curAdjDir = Number(btn.dataset.adjDir);
+body.innerHTML = renderBody();
+if (savedAmt) document.getElementById('tx-amount').value = savedAmt;
+if (savedRemark) document.getElementById('tx-remark').value = savedRemark;
+bindInner();
+});
+});
+body.querySelectorAll('[data-pick-cat]').forEach(btn => {
+btn.addEventListener('click', () => {
+curCatId = btn.dataset.pickCat;
+body.querySelectorAll('[data-pick-cat]').forEach(b => b.classList.toggle('active', b.dataset.pickCat === curCatId));
+});
+});
+body.querySelectorAll('[data-tpl]').forEach(btn => {
+btn.addEventListener('click', () => {
+document.getElementById('tx-remark').value = btn.dataset.tpl;
+});
+});
+};
+UI_RENDER.openModal({
+title: isEdit ? '编辑账单' : '记一笔',
+bodyHtml: renderBody(),
+footerHtml: `
+${isEdit ? `<button class="btn btn-danger" id="btn-tx-del" style="margin-right:auto;">删除</button>` : ''}
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn btn-primary" id="btn-tx-save">${isEdit ? '保存修改' : '保存账单'}</button>
+`,
+onMount: () => {
+bindInner();
+setTimeout(() => document.getElementById('tx-amount')?.focus(), 60);
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+if (isEdit) {
+document.getElementById('btn-tx-del').onclick = () => UI_RENDER.confirmDeleteTx(existingTx.id);
+}
+document.getElementById('btn-tx-save').onclick = async () => {
+const rawAmt = parseFloat(document.getElementById('tx-amount').value);
+if (!Number.isFinite(rawAmt) || rawAmt <= 0) {
+UI_RENDER.toast('请输入大于 0 的金额', 'error');
+return;
+}
+const accId = document.getElementById('tx-account').value;
+const toAccId = document.getElementById('tx-to-account')?.value || '';
+if (!accId) {
+UI_RENDER.toast('请先选择账户', 'error');
+return;
+}
+if (curType === 'transfer' && accId === toAccId) {
+UI_RENDER.toast('转出账户和转入账户不能相同', 'error');
+return;
+}
+const txData = DOMAIN_MODELS.createTransaction({
+id: isEdit ? existingTx.id : undefined,
+type: curType,
+amount: curType === 'adjust' ? rawAmt * curAdjDir : rawAmt,
+date: document.getElementById('tx-date').value || DOMAIN_MODELS.todayStr(),
+time: document.getElementById('tx-time').value || DOMAIN_MODELS.nowTimeStr(),
+accountId: accId,
+toAccountId: toAccId,
+categoryId: curCatId,
+remark: document.getElementById('tx-remark').value,
+createdAt: isEdit ? existingTx.createdAt : Date.now()
+});
+await IDB_STORE.put('transactions', txData);
+if (isEdit) {
+const idx = UI_STATE.transactions.findIndex(t => t.id === txData.id);
+if (idx >= 0) UI_STATE.transactions[idx] = txData;
+} else {
+UI_STATE.transactions.push(txData);
+}
+UI_RENDER.closeModal();
+UI_RENDER.toast(isEdit ? '账单已更新' : '已记一笔', 'success');
+UI_RENDER.render();
+};
+}
+});
+},
+/* -------------------------- 账户直接平账弹窗 -------------------------- */
+openAdjustModal(accId) {
+const acc = UI_STATE.accountMap[accId];
+if (!acc) return;
+const balances = CALC_ENGINE.computeBalances(UI_STATE.accounts, UI_STATE.transactions);
+const currentBal = balances.byAccount[accId] || 0;
+UI_RENDER.openModal({
+title: `平账 · ${acc.icon} ${acc.name}`,
+bodyHtml: `
+<div class="preview-box">
+<div class="preview-line"><span class="muted">系统当前余额</span><strong class="num">${DOMAIN_MODELS.formatMoney(currentBal)}</strong></div>
+<div class="preview-line"><span class="muted">预计平账差额</span><strong class="num" id="adj-delta-preview">¥0.00</strong></div>
+</div>
+<div class="form-field">
+<label class="form-label" for="adj-actual">输入实际余额（¥）</label>
+<div class="amount-input-wrap">
+<span class="amount-prefix">¥</span>
+<input class="amount-input" id="adj-actual" type="number" step="0.01" inputmode="decimal" value="${currentBal.toFixed(2)}" />
+</div>
+</div>
+<div class="form-row">
+<div class="form-field">
+<label class="form-label">平账日期</label>
+<input class="input" type="date" id="adj-date" value="${DOMAIN_MODELS.todayStr()}" />
+</div>
+<div class="form-field">
+<label class="form-label">备注</label>
+<input class="input" type="text" id="adj-remark" placeholder="例如：对账差异调整" value="账户余额平账" />
+</div>
+</div>
+<div class="text-xs muted">
+提示：确认后会生成一条「平账」记录，不会影响月度收入/支出统计，仅更新账户实时余额。
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn btn-primary" id="btn-adj-save">确认生成平账记录</button>
+`,
+onMount: () => {
+const actualInput = document.getElementById('adj-actual');
+const preview = document.getElementById('adj-delta-preview');
+const updatePreview = () => {
+const actual = parseFloat(actualInput.value);
+if (!Number.isFinite(actual)) {
+preview.textContent = '--';
+preview.className = 'num';
+return;
+}
+const delta = DOMAIN_MODELS.roundMoney(actual - currentBal);
+preview.textContent = DOMAIN_MODELS.formatMoney(delta, true);
+preview.className = `num ${delta > 0 ? 'text-income' : delta < 0 ? 'text-expense' : ''}`;
+};
+actualInput.addEventListener('input', updatePreview);
+setTimeout(() => actualInput.select(), 60);
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-adj-save').onclick = async () => {
+const actual = parseFloat(actualInput.value);
+if (!Number.isFinite(actual)) {
+UI_RENDER.toast('请输入有效的实际余额', 'error');
+return;
+}
+const delta = DOMAIN_MODELS.roundMoney(actual - currentBal);
+if (Math.abs(delta) < 0.005) {
+UI_RENDER.toast('实际余额与系统余额一致，无需平账', 'info');
+return;
+}
+const tx = DOMAIN_MODELS.createTransaction({
+type: 'adjust',
+amount: delta,
+date: document.getElementById('adj-date').value || DOMAIN_MODELS.todayStr(),
+time: DOMAIN_MODELS.nowTimeStr(),
+accountId: acc.id,
+remark: document.getElementById('adj-remark').value || '账户余额平账'
+});
+await IDB_STORE.put('transactions', tx);
+UI_STATE.transactions.push(tx);
+UI_RENDER.closeModal();
+UI_RENDER.toast(`已生成平账记录 (${DOMAIN_MODELS.formatMoney(delta, true)})`, 'success');
+UI_RENDER.render();
+};
+}
+});
+},
+/* -------------------------- 账户新增/编辑弹窗 -------------------------- */
+openAccountModal(existing = null) {
+const isEdit = Boolean(existing);
+let curIcon = isEdit ? existing.icon : APP_CONFIG.ACCOUNT_ICONS[0];
+let curColor = isEdit ? existing.color : APP_CONFIG.COLORS[0];
+UI_RENDER.openModal({
+title: isEdit ? '编辑账户' : '新增账户',
+bodyHtml: `
+<div class="form-field">
+<label class="form-label">账户名称</label>
+<input class="input" id="acc-name" type="text" placeholder="例如：招商银行储蓄卡" value="${isEdit ? UI_RENDER.esc(existing.name) : ''}" />
+</div>
+<div class="form-field">
+<label class="form-label">初始余额（¥）</label>
+<input class="input num" id="acc-init" type="number" step="0.01" value="${isEdit ? existing.initialBalance : 0}" />
+</div>
+<div class="form-field">
+<label class="form-label">图标</label>
+<div class="emoji-row">
+${APP_CONFIG.ACCOUNT_ICONS.map(ic => `<button type="button" class="emoji-btn ${curIcon === ic ? 'active' : ''}" data-acc-ic="${ic}">${ic}</button>`).join('')}
+</div>
+</div>
+<div class="form-field">
+<label class="form-label">主题色</label>
+<div class="color-row">
+${APP_CONFIG.COLORS.map(c => `<div class="color-dot ${curColor === c ? 'active' : ''}" data-acc-col="${c}" style="background:${c};"></div>`).join('')}
+</div>
+</div>
+<div class="form-field">
+<label class="form-label">备注（选填）</label>
+<input class="input" id="acc-note" type="text" placeholder="卡号后四位或用途说明" value="${isEdit ? UI_RENDER.esc(existing.note) : ''}" />
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn btn-primary" id="btn-acc-save">${isEdit ? '保存' : '创建账户'}</button>
+`,
+onMount: () => {
+const body = document.getElementById('modal-body');
+body.querySelectorAll('[data-acc-ic]').forEach(b => b.onclick = () => {
+curIcon = b.dataset.accIc;
+body.querySelectorAll('[data-acc-ic]').forEach(x => x.classList.toggle('active', x.dataset.accIc === curIcon));
+});
+body.querySelectorAll('[data-acc-col]').forEach(b => b.onclick = () => {
+curColor = b.dataset.accCol;
+body.querySelectorAll('[data-acc-col]').forEach(x => x.classList.toggle('active', x.dataset.accCol === curColor));
+});
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-acc-save').onclick = async () => {
+const name = document.getElementById('acc-name').value.trim();
+if (!name) { UI_RENDER.toast('请输入账户名称', 'error'); return; }
+const acc = DOMAIN_MODELS.createAccount({
+id: isEdit ? existing.id : undefined,
+name,
+initialBalance: parseFloat(document.getElementById('acc-init').value) || 0,
+icon: curIcon,
+color: curColor,
+note: document.getElementById('acc-note').value,
+archived: isEdit ? existing.archived : false,
+createdAt: isEdit ? existing.createdAt : Date.now()
+});
+await IDB_STORE.put('accounts', acc);
+if (isEdit) {
+const idx = UI_STATE.accounts.findIndex(a => a.id === acc.id);
+if (idx >= 0) UI_STATE.accounts[idx] = acc;
+} else {
+UI_STATE.accounts.push(acc);
+}
+UI_RENDER.closeModal();
+UI_RENDER.toast(isEdit ? '账户已更新' : '账户已创建', 'success');
+UI_RENDER.render();
+};
+}
+});
+},
+/* -------------------------- 分类新增/编辑弹窗 -------------------------- */
+openCategoryModal(existing = null, defaultType = 'expense') {
+const isEdit = Boolean(existing);
+let curIcon = isEdit ? existing.icon : APP_CONFIG.CATEGORY_ICONS[0];
+let curColor = isEdit ? existing.color : APP_CONFIG.COLORS[1];
+const curType = isEdit ? existing.type : defaultType;
+UI_RENDER.openModal({
+title: isEdit ? '编辑分类' : `新增${curType === 'expense' ? '支出' : '收入'}分类`,
+bodyHtml: `
+<div class="form-field">
+<label class="form-label">分类名称</label>
+<input class="input" id="cat-name" type="text" placeholder="例如：咖啡奶茶" value="${isEdit ? UI_RENDER.esc(existing.name) : ''}" />
+</div>
+<div class="form-field">
+<label class="form-label">图标</label>
+<div class="emoji-row">
+${APP_CONFIG.CATEGORY_ICONS.map(ic => `<button type="button" class="emoji-btn ${curIcon === ic ? 'active' : ''}" data-cat-ic="${ic}">${ic}</button>`).join('')}
+</div>
+</div>
+<div class="form-field">
+<label class="form-label">颜色</label>
+<div class="color-row">
+${APP_CONFIG.COLORS.map(c => `<div class="color-dot ${curColor === c ? 'active' : ''}" data-cat-col="${c}" style="background:${c};"></div>`).join('')}
+</div>
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn btn-primary" id="btn-cat-save">${isEdit ? '保存' : '创建分类'}</button>
+`,
+onMount: () => {
+const body = document.getElementById('modal-body');
+body.querySelectorAll('[data-cat-ic]').forEach(b => b.onclick = () => {
+curIcon = b.dataset.catIc;
+body.querySelectorAll('[data-cat-ic]').forEach(x => x.classList.toggle('active', x.dataset.catIc === curIcon));
+});
+body.querySelectorAll('[data-cat-col]').forEach(b => b.onclick = () => {
+curColor = b.dataset.catCol;
+body.querySelectorAll('[data-cat-col]').forEach(x => x.classList.toggle('active', x.dataset.catCol === curColor));
+});
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-cat-save').onclick = async () => {
+const name = document.getElementById('cat-name').value.trim();
+if (!name) { UI_RENDER.toast('请输入分类名称', 'error'); return; }
+const cat = DOMAIN_MODELS.createCategory({
+id: isEdit ? existing.id : undefined,
+name,
+icon: curIcon,
+color: curColor,
+type: curType,
+createdAt: isEdit ? existing.createdAt : Date.now()
+});
+await IDB_STORE.put('categories', cat);
+if (isEdit) {
+const idx = UI_STATE.categories.findIndex(c => c.id === cat.id);
+if (idx >= 0) UI_STATE.categories[idx] = cat;
+} else {
+UI_STATE.categories.push(cat);
+}
+UI_RENDER.closeModal();
+UI_RENDER.toast(isEdit ? '分类已更新' : '分类已创建', 'success');
+UI_RENDER.render();
+};
+}
+});
+},
+/* -------------------------- 通用确认弹窗 -------------------------- */
+confirmModal({ title, message, confirmText = '确认', danger = false, onConfirm }) {
+UI_RENDER.openModal({
+title,
+bodyHtml: `<p style="margin:0;font-size:14px;color:var(--text-secondary);">${message}</p>`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="btn-modal-ok">${UI_RENDER.esc(confirmText)}</button>
+`,
+onMount: () => {
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-modal-ok').onclick = async () => {
+UI_RENDER.closeModal();
+await onConfirm();
+};
+}
+});
+},
+/* -------------------------- 合并并删除账户弹窗 -------------------------- */
+openMergeAccountModal(sourceId) {
+const source = UI_STATE.accountMap[sourceId];
+if (!source) return;
+const balances = CALC_ENGINE.computeBalances(UI_STATE.accounts, UI_STATE.transactions);
+const sourceBal = balances.byAccount[sourceId] || 0;
+const candidates = UI_STATE.accounts.filter(a => a.id !== sourceId);
+let asAccountId = 0;
+let asToAccountId = 0;
+for (const t of UI_STATE.transactions) {
+if (t.accountId === sourceId) asAccountId += 1;
+if (t.toAccountId === sourceId) asToAccountId += 1;
+}
+const totalRefs = asAccountId + asToAccountId;
+if (candidates.length === 0) {
+UI_RENDER.openModal({
+title: '无法删除最后一个账户',
+bodyHtml: `
+<div class="banner banner-warn" style="margin-bottom:0;">
+<span>账户「<strong>${UI_RENDER.esc(source.name)}</strong>」仍有关联账单（${totalRefs} 笔），且当前没有其他可合并的目标账户。请先新增一个账户，或选择归档。</span>
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">知道了</button>
+<button class="btn btn-primary" id="btn-go-add-acc">先新增账户</button>
+`,
+onMount: () => {
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-go-add-acc').onclick = () => UI_RENDER.openAccountModal();
+}
+});
+return;
+}
+const countSelfTransfers = (targetId) => UI_STATE.transactions.filter(t =>
+t.type === 'transfer' && (
+(t.accountId === sourceId && t.toAccountId === targetId) ||
+(t.accountId === targetId && t.toAccountId === sourceId)
+)
+).length;
+const firstTargetId = candidates[0].id;
+UI_RENDER.openModal({
+title: `合并并删除账户 · ${source.icon} ${source.name}`,
+bodyHtml: `
+<div class="banner banner-warn" style="margin-bottom:0;">
+<span>该账户已被 <strong>${totalRefs}</strong> 笔账单引用，不能直接删除。请先将全部记录与初始余额合并到目标账户。</span>
+</div>
+<div class="preview-box">
+<div class="preview-line"><span class="muted">源账户当前余额</span><strong class="num">${DOMAIN_MODELS.formatMoney(sourceBal)}</strong></div>
+<div class="preview-line"><span class="muted">源账户初始余额</span><strong class="num">${DOMAIN_MODELS.formatMoney(source.initialBalance)}</strong></div>
+<div class="preview-line"><span class="muted">待迁移记录</span><span class="num">共 <strong>${totalRefs}</strong> 笔（主账户 ${asAccountId} / 转入 ${asToAccountId}）</span></div>
+</div>
+<div class="form-field">
+<label class="form-label" for="merge-acc-target">选择目标账户</label>
+<select class="select" id="merge-acc-target">
+${candidates.map(a => `<option value="${UI_RENDER.esc(a.id)}">${a.icon} ${UI_RENDER.esc(a.name)}${a.archived ? ' (已归档)' : ''} · 当前 ${DOMAIN_MODELS.formatMoney(balances.byAccount[a.id] || 0)}</option>`).join('')}
+</select>
+</div>
+<div class="preview-box" id="merge-acc-preview"></div>
+<div class="text-xs muted">
+说明：合并在单个 IndexedDB 原子事务中完成，会将源账户的<strong>初始余额</strong>累加到目标账户，并迁移所有关联账单。若源账户与目标账户之间存在内部转账，合并后将自动清理（净影响为 ¥0.00，确保总净资产与余额完全守恒）。
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-merge-archive" style="margin-right:auto;">改为归档</button>
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn btn-danger" id="btn-merge-acc-ok">确认合并并删除</button>
+`,
+onMount: () => {
+const selectEl = document.getElementById('merge-acc-target');
+const previewEl = document.getElementById('merge-acc-preview');
+const updatePreview = () => {
+const targetId = selectEl.value;
+const target = UI_STATE.accountMap[targetId];
+if (!target) return;
+const targetBal = balances.byAccount[targetId] || 0;
+const mergedInit = DOMAIN_MODELS.roundMoney((Number(target.initialBalance) || 0) + (Number(source.initialBalance) || 0));
+const mergedBal = DOMAIN_MODELS.roundMoney(targetBal + sourceBal);
+const selfTx = countSelfTransfers(targetId);
+previewEl.innerHTML = `
+<div class="preview-line"><span class="muted">合并后目标初始余额</span><strong class="num">${DOMAIN_MODELS.formatMoney(mergedInit)}</strong></div>
+<div class="preview-line"><span class="muted">合并后余额公式</span><span class="text-xs muted num">${DOMAIN_MODELS.formatMoney(sourceBal)} + ${DOMAIN_MODELS.formatMoney(targetBal)}</span></div>
+<div class="preview-line"><span class="muted">合并后目标预计余额</span><strong class="num text-income">${DOMAIN_MODELS.formatMoney(mergedBal)}</strong></div>
+${selfTx > 0 ? `<div class="preview-line"><span class="text-adjust">⚠️ 双方内部转账</span><span class="text-adjust num">${selfTx} 笔将自动清理</span></div>` : ''}
+`;
+};
+selectEl.addEventListener('change', updatePreview);
+updatePreview();
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-merge-archive').onclick = async () => {
+source.archived = true;
+source.updatedAt = Date.now();
+await IDB_STORE.put('accounts', source);
+UI_RENDER.closeModal();
+UI_RENDER.toast(`已归档「${source.name}」`, 'success');
+UI_RENDER.render();
+};
+document.getElementById('btn-merge-acc-ok').onclick = async () => {
+const targetId = selectEl.value;
+const btn = document.getElementById('btn-merge-acc-ok');
+btn.disabled = true;
+try {
+const res = await IDB_STORE.mergeAndDeleteAccount(sourceId, targetId);
+if (UI_STATE.filters.accountId === sourceId) UI_STATE.filters.accountId = targetId;
+await EVENT_HANDLERS.reloadAllFromDB();
+UI_RENDER.closeModal();
+const extra = res.removedSelfTransfers > 0 ? `，清理 ${res.removedSelfTransfers} 笔双方自转账` : '';
+UI_RENDER.toast(`已将「${res.sourceName}」合并至「${res.targetName}」（迁移 ${res.migratedCount} 笔${extra}）`, 'success');
+UI_RENDER.render();
+} catch (err) {
+btn.disabled = false;
+UI_RENDER.toast(err.message || '账户合并失败', 'error');
+}
+};
+}
+});
+},
+/* -------------------------- 合并并删除分类弹窗 -------------------------- */
+openMergeCategoryModal(sourceId) {
+const source = UI_STATE.categoryMap[sourceId];
+if (!source) return;
+const refCount = UI_STATE.transactions.filter(t => t.categoryId === sourceId).length;
+const candidates = UI_STATE.categories.filter(c => c.type === source.type && c.id !== sourceId);
+const typeText = source.type === 'income' ? '收入' : '支出';
+if (candidates.length === 0) {
+UI_RENDER.openModal({
+title: `无法删除最后一个${typeText}分类`,
+bodyHtml: `
+<div class="banner banner-warn" style="margin-bottom:0;">
+<span>分类「<strong>${UI_RENDER.esc(source.name)}</strong>」已被 <strong>${refCount}</strong> 笔账单引用，且没有其他同类型（${typeText}）分类可供合并。请先新增一个${typeText}分类后再试。</span>
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">知道了</button>
+<button class="btn btn-primary" id="btn-go-add-cat">新增${typeText}分类</button>
+`,
+onMount: () => {
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-go-add-cat').onclick = () => UI_RENDER.openCategoryModal(null, source.type);
+}
+});
+return;
+}
+UI_RENDER.openModal({
+title: `合并并删除分类 · ${source.icon} ${source.name}`,
+bodyHtml: `
+<div class="banner banner-warn" style="margin-bottom:0;">
+<span>该分类已被 <strong>${refCount}</strong> 笔账单引用，不能直接删除。请选择一个同类型（${typeText}）目标分类进行原子合并。</span>
+</div>
+<div class="preview-box">
+<div class="preview-line">
+<span class="muted">源分类</span>
+<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;">
+<span style="display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:${UI_RENDER.esc(source.color)}22;">${source.icon}</span>
+${UI_RENDER.esc(source.name)}
+<span class="badge badge-${source.type}">${typeText}</span>
+</span>
+</div>
+<div class="preview-line"><span class="muted">待迁移账单</span><strong class="num">${refCount} 笔</strong></div>
+</div>
+<div class="form-field">
+<label class="form-label" for="merge-cat-target">选择目标${typeText}分类</label>
+<select class="select" id="merge-cat-target">
+${candidates.map(c => `<option value="${UI_RENDER.esc(c.id)}">${c.icon} ${UI_RENDER.esc(c.name)}</option>`).join('')}
+</select>
+</div>
+<div class="text-xs muted">
+说明：确认后将在单个 IndexedDB 原子事务中，把上述 <strong>${refCount}</strong> 笔账单的分类统一修改为目标分类，并删除源分类。
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn btn-danger" id="btn-merge-cat-ok">确认合并并删除</button>
+`,
+onMount: () => {
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-merge-cat-ok').onclick = async () => {
+const targetId = document.getElementById('merge-cat-target').value;
+const btn = document.getElementById('btn-merge-cat-ok');
+btn.disabled = true;
+try {
+const res = await IDB_STORE.mergeAndDeleteCategory(sourceId, targetId);
+if (UI_STATE.filters.categoryId === sourceId) UI_STATE.filters.categoryId = targetId;
+await EVENT_HANDLERS.reloadAllFromDB();
+UI_RENDER.closeModal();
+UI_RENDER.toast(`已将「${res.sourceName}」的 ${res.migratedCount} 笔账单合并至「${res.targetName}」并删除源分类`, 'success');
+UI_RENDER.render();
+} catch (err) {
+btn.disabled = false;
+UI_RENDER.toast(err.message || '分类合并失败', 'error');
+}
+};
+}
+});
+},
+confirmDeleteTx(txId) {
+const tx = UI_STATE.transactions.find(t => t.id === txId);
+if (!tx) return;
+UI_RENDER.confirmModal({
+title: '删除账单',
+message: `确定删除这笔 <strong>${DOMAIN_MODELS.typeLabel(tx.type)}</strong> 记录（${DOMAIN_MODELS.formatMoney(tx.amount)} · ${tx.date}）吗？账户余额将自动重新计算。`,
+confirmText: '确认删除',
+danger: true,
+onConfirm: async () => {
+await IDB_STORE.remove('transactions', txId);
+UI_STATE.transactions = UI_STATE.transactions.filter(t => t.id !== txId);
+UI_RENDER.toast('账单已删除', 'success');
+UI_RENDER.render();
+}
+});
+},
+openImportChoiceModal(parsed, filename) {
+UI_RENDER.openModal({
+title: '导入备份确认',
+bodyHtml: `
+<div class="preview-box">
+<div class="preview-line"><span class="muted">文件名称</span><strong class="truncate" style="max-width:230px;">${UI_RENDER.esc(filename)}</strong></div>
+<div class="preview-line"><span class="muted">包含账户</span><strong class="num">${parsed.accounts.length} 个</strong></div>
+<div class="preview-line"><span class="muted">包含分类</span><strong class="num">${parsed.categories.length} 个</strong></div>
+<div class="preview-line"><span class="muted">包含账单</span><strong class="num">${parsed.transactions.length} 笔</strong></div>
+${parsed.exportedAt ? `<div class="preview-line"><span class="muted">导出时间</span><span>${UI_RENDER.esc(new Date(parsed.exportedAt).toLocaleString('zh-CN'))}</span></div>` : ''}
+</div>
+<div class="text-sm muted">
+<strong>合并导入</strong>：仅新增本地不存在的 ID，安全保留现有数据。<br/>
+<strong>覆盖恢复</strong>：清空当前本地全部数据并替换为备份文件内容。
+</div>
+`,
+footerHtml: `
+<button class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+<button class="btn btn-danger" id="btn-imp-overwrite">覆盖恢复</button>
+<button class="btn btn-primary" id="btn-imp-merge">合并导入（推荐）</button>
+`,
+onMount: () => {
+document.getElementById('btn-modal-cancel').onclick = () => UI_RENDER.closeModal();
+document.getElementById('btn-imp-merge').onclick = async () => {
+const res = await SYNC_SERVICE.importBackup(parsed, 'merge', UI_STATE);
+await EVENT_HANDLERS.reloadAllFromDB();
+UI_RENDER.closeModal();
+UI_RENDER.toast(`合并完成：新增 ${res.addedTx} 笔账单，跳过重复 ${res.skippedTx} 笔`, 'success');
+UI_RENDER.render();
+};
+document.getElementById('btn-imp-overwrite').onclick = async () => {
+await SYNC_SERVICE.importBackup(parsed, 'overwrite', UI_STATE);
+await EVENT_HANDLERS.reloadAllFromDB();
+UI_RENDER.closeModal();
+UI_RENDER.toast(`覆盖恢复完成：共导入 ${parsed.transactions.length} 笔账单`, 'success');
+UI_RENDER.render();
+};
+}
+});
+}
+};
+/* ==========================================================================
+* 9. EVENT_HANDLERS — 事件绑定、Tooltip、初始化加载
+* ========================================================================== */
+const EVENT_HANDLERS = {
+searchTimer: null,
+async reloadAllFromDB() {
+const [accounts, categories, transactions, metaList] = await Promise.all([
+IDB_STORE.getAll('accounts'),
+IDB_STORE.getAll('categories'),
+IDB_STORE.getAll('transactions'),
+IDB_STORE.getAll('meta')
+]);
+UI_STATE.accounts = accounts;
+UI_STATE.categories = categories;
+UI_STATE.transactions = transactions;
+const metaMap = {};
+for (const m of metaList) metaMap[m.key] = m.value;
+UI_STATE.settings.monthlyBudget = Number(metaMap.monthlyBudget || 0);
+UI_STATE.settings.lastBackupAt = metaMap.lastBackupAt || '';
+UI_STATE.settings.remarkTemplates = Array.isArray(metaMap.remarkTemplates) ? metaMap.remarkTemplates : [...APP_CONFIG.DEFAULT_REMARK_TEMPLATES];
+UI_STATE.rebuildMaps();
+},
+async seedIfFirstRun() {
+const seeded = await IDB_STORE.get('meta', 'seeded');
+if (seeded && seeded.value) return;
+const now = Date.now();
+const defaultAccs = APP_CONFIG.DEFAULT_ACCOUNTS.map(a => DOMAIN_MODELS.createAccount({ ...a, createdAt: now }));
+const defaultCats = APP_CONFIG.DEFAULT_CATEGORIES.map(c => DOMAIN_MODELS.createCategory({ ...c, createdAt: now }));
+await IDB_STORE.bulkPut('accounts', defaultAccs);
+await IDB_STORE.bulkPut('categories', defaultCats);
+await IDB_STORE.put('meta', { key: 'seeded', value: true });
+await IDB_STORE.put('meta', { key: 'remarkTemplates', value: APP_CONFIG.DEFAULT_REMARK_TEMPLATES });
+},
+switchView(view) {
+UI_STATE.view = view;
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+window.scrollTo({ top: 0, behavior: 'instant' });
+},
+bindGlobalEvents() {
+// Nav buttons
+document.querySelectorAll('#desktop-nav .nav-item, #mobile-nav .bnav-item').forEach(btn => {
+btn.addEventListener('click', () => EVENT_HANDLERS.switchView(btn.dataset.view));
+});
+// Quick Add buttons
+['btn-sidebar-add', 'btn-topbar-add', 'btn-fab-add'].forEach(id => {
+document.getElementById(id)?.addEventListener('click', () => UI_RENDER.openTxModal());
+});
+// Theme toggles
+const toggleTheme = () => {
+UI_RENDER.applyTheme(UI_STATE.settings.theme === 'dark' ? 'light' : 'dark');
+};
+document.getElementById('btn-sidebar-theme')?.addEventListener('click', toggleTheme);
+document.getElementById('btn-topbar-theme')?.addEventListener('click', toggleTheme);
+// Quick backup topbar
+document.getElementById('btn-topbar-backup')?.addEventListener('click', async () => {
+const res = await SYNC_SERVICE.exportJson(UI_STATE);
+UI_RENDER.toast(`已导出 ${res.count} 笔账单至 ${res.filename}`, 'success');
+});
+// Modal backdrop / close
+document.getElementById('modal-close').addEventListener('click', () => UI_RENDER.closeModal());
+document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+if (e.target.id === 'modal-backdrop') UI_RENDER.closeModal();
+});
+document.addEventListener('keydown', (e) => {
+if (e.key === 'Escape') UI_RENDER.closeModal();
+});
+// SVG Tooltip hover
+const tip = document.getElementById('svg-tooltip');
+document.addEventListener('pointermove', (e) => {
+const target = e.target.closest?.('[data-tip]');
+if (!target) {
+tip.classList.remove('show');
+return;
+}
+tip.textContent = target.dataset.tip;
+tip.classList.add('show');
+const x = Math.min(window.innerWidth - tip.offsetWidth - 12, e.clientX + 14);
+const y = Math.max(12, e.clientY - tip.offsetHeight - 12);
+tip.style.left = `${x}px`;
+tip.style.top = `${y}px`;
+});
+},
+bindViewEvents() {
+const root = document.getElementById('app-content');
+// Navigation links inside view
+root.querySelectorAll('[data-go-view]').forEach(el => {
+el.addEventListener('click', () => EVENT_HANDLERS.switchView(el.dataset.goView));
+});
+// Date presets
+root.querySelectorAll('[data-preset]').forEach(btn => {
+btn.addEventListener('click', () => {
+const p = btn.dataset.preset;
+UI_STATE.filters.preset = p;
+const r = DOMAIN_MODELS.getPresetRange(p);
+UI_STATE.filters.startDate = r.start;
+UI_STATE.filters.endDate = r.end;
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+});
+});
+// Chart toggles
+root.querySelectorAll('[data-chart-type]').forEach(btn => {
+btn.addEventListener('click', () => {
+UI_STATE.chartType = btn.dataset.chartType;
+UI_RENDER.render();
+});
+});
+root.querySelectorAll('[data-trend-m]').forEach(btn => {
+btn.addEventListener('click', () => {
+UI_STATE.trendMonths = Number(btn.dataset.trendM);
+UI_RENDER.render();
+});
+});
+// Category tabs
+root.querySelectorAll('[data-cat-tab]').forEach(btn => {
+btn.addEventListener('click', () => {
+UI_STATE.catTab = btn.dataset.catTab;
+UI_RENDER.render();
+});
+});
+// Transaction row edit / delete
+root.querySelectorAll('[data-del-tx]').forEach(btn => {
+btn.addEventListener('click', (e) => {
+e.stopPropagation();
+UI_RENDER.confirmDeleteTx(btn.dataset.delTx);
+});
+});
+root.querySelectorAll('[data-edit-tx]').forEach(el => {
+el.addEventListener('click', (e) => {
+if (e.target.closest('[data-del-tx]')) return;
+const tx = UI_STATE.transactions.find(t => t.id === el.dataset.editTx);
+if (tx) UI_RENDER.openTxModal(tx);
+});
+});
+// Account actions
+root.querySelectorAll('[data-adjust-acc]').forEach(btn => {
+btn.addEventListener('click', () => UI_RENDER.openAdjustModal(btn.dataset.adjustAcc));
+});
+root.querySelectorAll('[data-edit-acc]').forEach(btn => {
+btn.addEventListener('click', () => {
+const acc = UI_STATE.accountMap[btn.dataset.editAcc];
+if (acc) UI_RENDER.openAccountModal(acc);
+});
+});
+root.querySelectorAll('[data-archive-acc]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const acc = UI_STATE.accountMap[btn.dataset.archiveAcc];
+if (!acc) return;
+acc.archived = !acc.archived;
+acc.updatedAt = Date.now();
+await IDB_STORE.put('accounts', acc);
+UI_RENDER.toast(acc.archived ? `已归档「${acc.name}」` : `已恢复「${acc.name}」`, 'success');
+UI_RENDER.render();
+});
+});
+root.querySelectorAll('[data-del-acc]').forEach(btn => {
+btn.addEventListener('click', () => {
+const accId = btn.dataset.delAcc;
+const acc = UI_STATE.accountMap[accId];
+if (!acc) return;
+const refCount = UI_STATE.transactions.filter(t => t.accountId === accId || t.toAccountId === accId).length;
+if (refCount > 0) {
+UI_RENDER.openMergeAccountModal(accId);
+return;
+}
+UI_RENDER.confirmModal({
+title: '删除账户',
+message: `确定要永久删除账户「<strong>${UI_RENDER.esc(acc.name)}</strong>」吗？`,
+confirmText: '确认删除',
+danger: true,
+onConfirm: async () => {
+await IDB_STORE.remove('accounts', accId);
+UI_STATE.accounts = UI_STATE.accounts.filter(a => a.id !== accId);
+UI_RENDER.toast('账户已删除', 'success');
+UI_RENDER.render();
+}
+});
+});
+});
+// Category actions
+root.querySelectorAll('[data-edit-cat]').forEach(btn => {
+btn.addEventListener('click', () => {
+const cat = UI_STATE.categoryMap[btn.dataset.editCat];
+if (cat) UI_RENDER.openCategoryModal(cat);
+});
+});
+root.querySelectorAll('[data-del-cat]').forEach(btn => {
+btn.addEventListener('click', () => {
+const catId = btn.dataset.delCat;
+const cat = UI_STATE.categoryMap[catId];
+if (!cat) return;
+const refCount = UI_STATE.transactions.filter(t => t.categoryId === catId).length;
+if (refCount > 0) {
+UI_RENDER.openMergeCategoryModal(catId);
+return;
+}
+UI_RENDER.confirmModal({
+title: '删除分类',
+message: `确定要删除分类「<strong>${UI_RENDER.esc(cat.name)}</strong>」吗？`,
+confirmText: '确认删除',
+danger: true,
+onConfirm: async () => {
+await IDB_STORE.remove('categories', catId);
+UI_STATE.categories = UI_STATE.categories.filter(c => c.id !== catId);
+UI_RENDER.toast('分类已删除', 'success');
+UI_RENDER.render();
+}
+});
+});
+});
+// Transaction filters
+const kwInput = document.getElementById('filter-keyword');
+if (kwInput) {
+kwInput.addEventListener('input', () => {
+clearTimeout(EVENT_HANDLERS.searchTimer);
+EVENT_HANDLERS.searchTimer = setTimeout(() => {
+UI_STATE.filters.keyword = kwInput.value;
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+const refocused = document.getElementById('filter-keyword');
+if (refocused) {
+refocused.focus();
+refocused.setSelectionRange(refocused.value.length, refocused.value.length);
+}
+}, 220);
+});
+}
+document.getElementById('filter-type')?.addEventListener('change', (e) => {
+UI_STATE.filters.type = e.target.value;
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+});
+document.getElementById('filter-account')?.addEventListener('change', (e) => {
+UI_STATE.filters.accountId = e.target.value;
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+});
+document.getElementById('filter-category')?.addEventListener('change', (e) => {
+UI_STATE.filters.categoryId = e.target.value;
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+});
+const bindDateInput = (startId, endId) => {
+document.getElementById(startId)?.addEventListener('change', (e) => {
+UI_STATE.filters.startDate = e.target.value;
+UI_STATE.filters.preset = 'custom';
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+});
+document.getElementById(endId)?.addEventListener('change', (e) => {
+UI_STATE.filters.endDate = e.target.value;
+UI_STATE.filters.preset = 'custom';
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+});
+};
+bindDateInput('filter-start', 'filter-end');
+bindDateInput('ana-start', 'ana-end');
+// Action buttons
+root.querySelectorAll('[data-action]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const act = btn.dataset.action;
+if (act === 'open-add-tx') UI_RENDER.openTxModal();
+else if (act === 'open-add-account') UI_RENDER.openAccountModal();
+else if (act === 'open-add-cat') UI_RENDER.openCategoryModal(null, UI_STATE.catTab);
+else if (act === 'toggle-archived') {
+UI_STATE.showArchivedAccounts = !UI_STATE.showArchivedAccounts;
+UI_RENDER.render();
+} else if (act === 'load-more-tx') {
+UI_STATE.txPage += 1;
+UI_RENDER.render();
+} else if (act === 'reset-filters') {
+const r = DOMAIN_MODELS.getPresetRange('this_month');
+UI_STATE.filters = { preset: 'this_month', startDate: r.start, endDate: r.end, type: 'ie', accountId: 'all', categoryId: 'all', keyword: '' };
+UI_STATE.txPage = 1;
+UI_RENDER.render();
+} else if (act === 'quick-backup' || act === 'export-full-json') {
+const res = await SYNC_SERVICE.exportJson(UI_STATE);
+UI_RENDER.toast(`已导出全量备份 (${res.count} 笔账单)`, 'success');
+UI_RENDER.render();
+} else if (act === 'export-year-json') {
+const y = document.getElementById('export-year-select')?.value;
+const res = await SYNC_SERVICE.exportJson(UI_STATE, y);
+UI_RENDER.toast(`已导出 ${y} 年备份 (${res.count} 笔账单)`, 'success');
+UI_RENDER.render();
+} else if (act === 'export-csv-all') {
+const sorted = CALC_ENGINE.filterTransactions(UI_STATE.transactions, { type: 'all', accountId: 'all', categoryId: 'all' }, UI_STATE.accountMap, UI_STATE.categoryMap);
+const res = SYNC_SERVICE.exportCsv(sorted, UI_STATE.accountMap, UI_STATE.categoryMap, 'all');
+UI_RENDER.toast(`已导出 ${res.count} 笔 CSV`, 'success');
+} else if (act === 'export-csv-filtered') {
+const filtered = CALC_ENGINE.filterTransactions(UI_STATE.transactions, UI_STATE.filters, UI_STATE.accountMap, UI_STATE.categoryMap);
+const res = SYNC_SERVICE.exportCsv(filtered, UI_STATE.accountMap, UI_STATE.categoryMap, 'filtered');
+UI_RENDER.toast(`已导出筛选结果 ${res.count} 笔 CSV`, 'success');
+} else if (act === 'trigger-import') {
+document.getElementById('import-json-input')?.click();
+} else if (act === 'load-demo') {
+try {
+const count = await SYNC_SERVICE.generateDemoTransactions(UI_STATE);
+await EVENT_HANDLERS.reloadAllFromDB();
+UI_RENDER.toast(`已生成 ${count} 笔演示账单`, 'success');
+UI_RENDER.render();
+} catch (err) {
+UI_RENDER.toast(err.message, 'error');
+}
+} else if (act === 'save-budget') {
+const val = Math.max(0, Number(document.getElementById('setting-budget')?.value || 0));
+await IDB_STORE.put('meta', { key: 'monthlyBudget', value: val });
+UI_STATE.settings.monthlyBudget = val;
+UI_RENDER.toast('月度预算已保存', 'success');
+} else if (act === 'save-templates') {
+const raw = document.getElementById('setting-templates')?.value || '';
+const arr = raw.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+await IDB_STORE.put('meta', { key: 'remarkTemplates', value: arr });
+UI_STATE.settings.remarkTemplates = arr;
+UI_RENDER.toast('快捷备注模板已保存', 'success');
+} else if (act === 'clear-all-data') {
+UI_RENDER.confirmModal({
+title: '清空所有账单数据',
+message: '此操作将清空全部账单记录（保留账户与分类），且<strong>无法撤销</strong>。建议先导出 JSON 备份！确定继续吗？',
+confirmText: '确认清空',
+danger: true,
+onConfirm: async () => {
+await IDB_STORE.clearStore('transactions');
+UI_STATE.transactions = [];
+UI_RENDER.toast('已清空所有账单记录', 'success');
+UI_RENDER.render();
+}
+});
+}
+});
+});
+// Import JSON file listener
+const fileInput = document.getElementById('import-json-input');
+if (fileInput) {
+fileInput.addEventListener('change', async (e) => {
+const file = e.target.files?.[0];
+e.target.value = '';
+if (!file) return;
+try {
+const text = await file.text();
+const parsed = SYNC_SERVICE.validateBackup(JSON.parse(text));
+UI_RENDER.openImportChoiceModal(parsed, file.name);
+} catch (err) {
+UI_RENDER.toast(`解析备份失败：${err.message}`, 'error');
+}
+});
+}
+},
+async init() {
+// 读取主题偏好（零闪白）
+try {
+const savedTheme = localStorage.getItem('liteledger_theme');
+if (savedTheme === 'dark' || savedTheme === 'light') {
+UI_RENDER.applyTheme(savedTheme);
+} else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+UI_RENDER.applyTheme('dark');
+}
+} catch (e) {}
+EVENT_HANDLERS.bindGlobalEvents();
+try {
+await IDB_STORE.open();
+await EVENT_HANDLERS.seedIfFirstRun();
+await EVENT_HANDLERS.reloadAllFromDB();
+UI_RENDER.render();
+} catch (err) {
+document.getElementById('app-content').innerHTML = `
+<div class="card empty-state">
+<div class="empty-icon">⚠️</div>
+<div class="empty-title">本地数据库初始化失败</div>
+<div class="text-sm">${UI_RENDER.esc(err.message || String(err))}</div>
+</div>
+`;
+}
+}
+};
+function bootApp() {
+try {
+EVENT_HANDLERS.init();
+} catch (err) {
+const el = document.getElementById('app-content');
+if (el) {
+el.innerHTML = '<div class="card empty-state"><div class="empty-icon">⚠️</div><div class="empty-title">应用启动异常</div><div class="text-sm">' + String(err && err.message || err) + '</div></div>';
+}
+}
+}
+if (document.readyState === 'loading') {
+document.addEventListener('DOMContentLoaded', bootApp);
+} else {
+bootApp();
+}
+</script>
+</body>
+</html>
